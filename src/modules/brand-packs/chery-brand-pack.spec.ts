@@ -48,7 +48,7 @@ describe('Chery pack installation and evaluation', () => {
     }
   });
 
-  it('keeps all template rows mandatory regardless of BYD conditional switches', async () => {
+  it('preserves template rows and applies the operational evidence condition', async () => {
     const { service } = setup();
     await service.onModuleInit();
     for (const enabled of [false, true]) {
@@ -57,7 +57,10 @@ describe('Chery pack installation and evaluation', () => {
         partReplaced: enabled, noiseFault: enabled, diagnosticsAvailable: enabled,
         repairStage: enabled ? RepairStage.REPAIR_COMPLETE : RepairStage.PRE_REPAIR,
       });
-      expect(result).toMatchObject({ brandPackId: 'brandpack_chery_v1', resolvedRules: CHERY_EVIDENCE_RULES, mandatoryCount: 20, optionalCount: 0 });
+      expect(result.brandPackId).toBe('brandpack_chery_v1');
+      expect(result.resolvedRules).toHaveLength(22);
+      expect(result.resolvedRules.find(rule => rule.ruleKey === 'fault_video').isMandatory).toBe(enabled);
+      expect(result.resolvedRules.find(rule => rule.ruleKey === 'technical_hotline_pdf').isMandatory).toBe(true);
     }
   });
 });

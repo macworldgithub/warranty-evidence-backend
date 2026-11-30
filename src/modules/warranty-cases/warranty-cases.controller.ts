@@ -1,6 +1,7 @@
+import { technicianHotlineRequired } from '../brand-packs/minimum-evidence';
 import { EvidenceAiService } from '../evidence-ai/evidence-ai.service';
-import { Controller, Get, Post, Body, Param, Query, Headers, ForbiddenException, UseInterceptors, UploadedFile, BadRequestException } from '@nestjs/common';
-import { ApiTags, ApiOperation, ApiQuery, ApiConsumes, ApiBody } from '@nestjs/swagger';
+import { Controller, Get, Post, Patch, Body, Param, Query, Headers, ForbiddenException, UseInterceptors, UploadedFile, BadRequestException } from '@nestjs/common';
+import { PartialType, ApiTags, ApiOperation, ApiQuery, ApiConsumes, ApiBody } from '@nestjs/swagger';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import {
@@ -15,6 +16,8 @@ import { CaseStatus, UserRole } from '../../common/enums';
 import { WarrantyCase } from '../../schemas/warranty-case.schema';
 import { PaginatedResponse } from '../../common/dto/pagination.dto';
 import { AuthService, UserProfileDto } from '../auth/auth.service';
+
+class UpdateWarrantyCaseDto extends PartialType(CreateWarrantyCaseDto) {}
 
 @ApiTags('Warranty Cases (CRM & Review Portal)')
 @Controller('warranty-cases')
@@ -145,6 +148,21 @@ export class WarrantyCasesController {
     return this.casesService.create(dto, currentUser.role, currentUser.id);
   }
 
+  @Get(':id/evidence-requirements')
+  async evidenceRequirements(@Param('id') id: string, @Headers('authorization') authorization?: string) {
+    const user = await this.authService.resolveUserFromAuthorization(authorization);
+    await this.assertCaseAccess(user, id);
+    return this.casesService.evidenceRequirements(id);
+  }
+
+  @Patch(':id')
+  async update(@Param('id') id: string, @Body() dto: UpdateWarrantyCaseDto, @Headers('authorization') authorization?: string): Promise<WarrantyCase> {
+    const currentUser = await this.authService.resolveUserFromAuthorization(authorization);
+    this.assertCaseSubmitter(currentUser);
+    await this.assertCaseAccess(currentUser, id);
+    return this.casesService.update(id, dto);
+  }
+
   @Post(':id/evidence')
   @ApiOperation({
     summary: 'Upload / attach evidence item with auto-assigned OEM file naming and OCR validation',
@@ -196,13 +214,14 @@ export class WarrantyCasesController {
     @Headers('authorization') authorization?: string,
   ): Promise<WarrantyCase> {
     const currentUser = await this.authService.resolveUserFromAuthorization(authorization);
-    this.assertCaseSubmitter(currentUser);
-    await this.assertCaseAccess(currentUser, id);
+    const warrantyCase = await this.assertCaseAccess(currentUser, id);
+    if (ruleKey !== 'technical_hotline_pdf') this.assertCaseSubmitter(currentUser);
+    else if (technicianHotlineRequired(warrantyCase)) this.assertTechnician(currentUser);
     if (!file) throw new BadRequestException('No file received. Send the file as multipart/form-data field named "file".');
     if (!ruleKey) throw new BadRequestException('ruleKey is required.');
 
     const aiAnalysis = aiAnalysisId ? await this.evidenceAi.snapshot(aiAnalysisId, currentUser.id, ruleKey, file.buffer) : undefined;
-    return this.casesService.uploadEvidence(id, file, ruleKey, evidenceName ?? ruleKey, ocrExtractedText, aiAnalysis, evidenceId);
+    return this.casesService.uploadEvidence(id, file, ruleKey, evidenceName ?? ruleKey, ocrExtractedText, aiAnalysis, evidenceId, { id: currentUser.id, role: currentUser.role });
   }
 
   @Post(':id/voice-notes')

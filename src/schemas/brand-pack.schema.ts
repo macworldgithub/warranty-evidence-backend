@@ -18,10 +18,10 @@ export class EvidenceRuleSubdocument {
   description: string;
 
   @Prop({ required: true, enum: ['image', 'video', 'document', 'audio'] })
-  mediaType: string;
+  mediaType: 'image' | 'video' | 'document' | 'audio';
 
   @Prop({ required: true, enum: [1, 2] })
-  tier: number;
+  tier: 1 | 2;
 
   @Prop({ required: true, default: false })
   isMandatory: boolean;

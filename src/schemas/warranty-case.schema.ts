@@ -20,6 +20,15 @@ export class EvidenceItemSubdocument {
   @Prop({ required: true })
   storageUrl: string;
 
+  @Prop()
+  uploadedByRole?: string;
+
+  @Prop()
+  uploadedByUserId?: string;
+
+  @Prop()
+  mimeTypeVerified?: string;
+
   @Prop({ type: Object })
   aiAnalysis?: Record<string, any>;
 
@@ -143,6 +152,15 @@ export class WarrantyCase {
 
   @Prop()
   claimNumber?: string;
+
+  @Prop({ enum: ['CLAIM', 'PWA'], default: 'CLAIM' })
+  submissionType?: 'CLAIM' | 'PWA';
+
+  @Prop({ enum: ['VISUAL', 'OPERATIONAL', 'BOTH'] })
+  concernType?: 'VISUAL' | 'OPERATIONAL' | 'BOTH';
+
+  @Prop({ trim: true })
+  causalPartNumber?: string;
 
   @Prop({ required: true })
   vin: string;

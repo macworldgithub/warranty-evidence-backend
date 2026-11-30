@@ -1,3 +1,4 @@
+import { EvidenceContext, minimumEvidenceRules, needsCausalPart, technicianHotlineRequired } from '../brand-packs/minimum-evidence';
 import { VEHICLE_PHOTO_CATEGORIES, evidenceRuleKeysMatch } from './vehicle-photos';
 
 import { Injectable, NotFoundException, BadRequestException, ForbiddenException, OnModuleInit, Inject, forwardRef } from '@nestjs/common';
@@ -21,6 +22,21 @@ const allowsMultipleEvidencePhotos = (ruleKey: string) =>
   ruleKey === 'fault_closeup' || ruleKey === 'fault_location';
 
 export class CreateWarrantyCaseDto {
+  @ApiPropertyOptional({ enum: ['CLAIM', 'PWA'] })
+  @IsOptional()
+  @IsEnum(['CLAIM', 'PWA'])
+  submissionType?: 'CLAIM' | 'PWA';
+
+  @ApiPropertyOptional({ enum: ['VISUAL', 'OPERATIONAL', 'BOTH'] })
+  @IsOptional()
+  @IsEnum(['VISUAL', 'OPERATIONAL', 'BOTH'])
+  concernType?: 'VISUAL' | 'OPERATIONAL' | 'BOTH';
+
+  @ApiPropertyOptional({ description: 'Required for Chery, Isuzu and Kia, including repairs without part replacement' })
+  @IsOptional()
+  @IsString()
+  causalPartNumber?: string;
+
   @ApiProperty({ example: 'site_cranbourne_byd' })
   @IsString()
   siteId: string;
@@ -230,27 +246,39 @@ export class WarrantyCasesService implements OnModuleInit {
     private voiceToTechService: VoiceToTechService,
   ) { }
 
-  private async submissionChecklist(warrantyCase: { brandId?: string; evidenceItems?: any[]; faultCategory?: string; partReplaced?: boolean; noiseFault?: boolean; diagnosticsAvailable?: boolean; repairStage?: string }) {
+  private async submissionChecklist(warrantyCase: EvidenceContext & { evidenceItems?: any[]; faultCategory?: string; partReplaced?: boolean; diagnosticsAvailable?: boolean; repairStage?: string }) {
     const required: { ruleKey: string; name: string; mediaType: string }[] = VEHICLE_PHOTO_CATEGORIES
       .filter(photo => photo.isMandatory).map(photo => ({ ...photo, mediaType: 'image' }));
-    if (warrantyCase.brandId === 'brand_chery') {
-      const evaluated = await this.brandPacksService.evaluateRules({
-        brandId: warrantyCase.brandId,
-        faultCategory: (warrantyCase.faultCategory || FaultCategory.GENERAL_OTHER) as FaultCategory,
-        partReplaced: warrantyCase.partReplaced ?? false, noiseFault: warrantyCase.noiseFault ?? false,
-        diagnosticsAvailable: warrantyCase.diagnosticsAvailable ?? false,
-        repairStage: (warrantyCase.repairStage || RepairStage.DURING_REPAIR) as RepairStage,
-      });
-      for (const rule of evaluated.resolvedRules.filter(rule => rule.isMandatory)) {
-        const index = required.findIndex(item => evidenceRuleKeysMatch(item.ruleKey, rule.ruleKey));
-        if (index >= 0) required[index] = rule;
-        else required.push(rule);
-      }
+    const evaluated = await this.brandPacksService.evaluateRules({
+      brandId: warrantyCase.brandId || 'brand_common',
+      faultCategory: (warrantyCase.faultCategory || FaultCategory.GENERAL_OTHER) as FaultCategory,
+      partReplaced: warrantyCase.partReplaced ?? false, noiseFault: warrantyCase.noiseFault ?? false,
+      diagnosticsAvailable: warrantyCase.diagnosticsAvailable ?? false,
+      repairStage: (warrantyCase.repairStage || RepairStage.DURING_REPAIR) as RepairStage,
+      submissionType: warrantyCase.submissionType, concernType: warrantyCase.concernType, powertrain: warrantyCase.powertrain,
+    });
+    for (const rule of minimumEvidenceRules(evaluated.resolvedRules, warrantyCase).filter(rule => rule.isMandatory)) {
+      const index = required.findIndex(item => evidenceRuleKeysMatch(item.ruleKey, rule.ruleKey));
+      if (index >= 0) required[index] = rule;
+      else required.push(rule);
     }
     const missingRules = required.filter(rule => !(warrantyCase.evidenceItems || []).some(item =>
       evidenceRuleKeysMatch(item.ruleKey, rule.ruleKey) && item.mediaType === rule.mediaType &&
-      item.qualityStatus !== 'FAILED' && /^(https?:\/\/|\/uploads\/)/i.test(item.storageUrl || item.serverUrl || '')));
-    return { totalMandatory: required.length, completedMandatory: required.length - missingRules.length, missingRules };
+      item.qualityStatus !== 'FAILED' && /^(https?:\/\/|\/uploads\/)/i.test(item.storageUrl || item.serverUrl || '') &&
+      (rule.ruleKey !== 'technical_hotline_pdf' || (item.mimeTypeVerified === 'application/pdf' &&
+        (!technicianHotlineRequired(warrantyCase) || item.uploadedByRole === UserRole.TECHNICIAN)))));
+    if (needsCausalPart(warrantyCase)) {
+      const causal = { ruleKey: 'causal_part_number', name: 'Causal Part Number', mediaType: 'text' };
+      required.push(causal);
+      if (!warrantyCase.causalPartNumber?.trim()) missingRules.push(causal);
+    }
+    return { totalMandatory: required.length, completedMandatory: required.length - missingRules.length, missingRules, requiredRules: required };
+  }
+
+  async evidenceRequirements(caseId: string) {
+    const warrantyCase = await this.caseModel.findOne({ id: caseId });
+    if (!warrantyCase) throw new NotFoundException(`Warranty case ${caseId} not found`);
+    return this.submissionChecklist(warrantyCase);
   }
 
   private async getAdminEmails(): Promise<string[]> {
@@ -1069,6 +1097,8 @@ export class WarrantyCasesService implements OnModuleInit {
       noiseFault: dto.noiseFault,
       diagnosticsAvailable: dto.diagnosticsAvailable,
       repairStage: dto.repairStage,
+      submissionType: dto.submissionType || 'CLAIM',
+      concernType: dto.concernType,
     });
 
     const checklist = await this.submissionChecklist(dto);
@@ -1096,6 +1126,9 @@ export class WarrantyCasesService implements OnModuleInit {
       noiseFault: dto.noiseFault,
       diagnosticsAvailable: dto.diagnosticsAvailable,
       repairStage: dto.repairStage,
+      submissionType: dto.submissionType || 'CLAIM',
+      concernType: dto.concernType,
+      causalPartNumber: dto.causalPartNumber?.trim(),
       evidenceItems: (dto.evidenceItems && Array.isArray(dto.evidenceItems))
         ? dto.evidenceItems.map((ev, idx) => ({
             id: ev.id || `ev_${Date.now()}_${idx}`,
@@ -1146,6 +1179,20 @@ export class WarrantyCasesService implements OnModuleInit {
   }
 
   // ─── Real file upload — multipart/form-data ──────────────────────────────
+  async update(caseId: string, dto: Partial<CreateWarrantyCaseDto>): Promise<WarrantyCase> {
+    const warrantyCase = await this.caseModel.findOne({ id: caseId });
+    if (!warrantyCase) throw new NotFoundException(`Warranty case ${caseId} not found`);
+    if (['Submitted', 'Closed', 'Withdrawn'].includes(warrantyCase.status)) throw new BadRequestException('This case is no longer editable.');
+    // Preserve identity, ownership, rooftop, evidence provenance and review state.
+    const fields = ['submissionType', 'concernType', 'causalPartNumber', 'concernTitle', 'faultCategory', 'partReplaced', 'noiseFault', 'diagnosticsAvailable', 'repairStage', 'powertrain', 'odometer', 'vin', 'make', 'model', 'year'] as const;
+    for (const key of fields) if (dto[key] !== undefined) warrantyCase.set(key, key === 'causalPartNumber' ? dto[key]?.toString().trim() : dto[key]);
+    if (dto.concernType) warrantyCase.noiseFault = dto.concernType !== 'VISUAL';
+    const checklist = await this.submissionChecklist(warrantyCase);
+    Object.assign(warrantyCase.checklistSummary, { totalMandatory: checklist.totalMandatory, completedMandatory: checklist.completedMandatory, isReadyForSubmission: checklist.missingRules.length === 0 });
+    warrantyCase.markModified('checklistSummary');
+    return (await warrantyCase.save()).toObject();
+  }
+
   async uploadEvidence(
     caseId: string,
     file: Express.Multer.File,
@@ -1154,9 +1201,19 @@ export class WarrantyCasesService implements OnModuleInit {
     ocrExtractedText?: string,
     aiAnalysis?: Record<string, any>,
     evidenceId?: string,
+    uploader?: { id: string; role: string },
   ): Promise<WarrantyCase> {
     const warrantyCase = await this.caseModel.findOne({ id: caseId });
     if (!warrantyCase) throw new NotFoundException(`Warranty case ${caseId} not found`);
+
+    if (ruleKey === 'technical_hotline_pdf') {
+      if (file.mimetype !== 'application/pdf' || file.buffer.subarray(0, 5).toString() !== '%PDF-') {
+        throw new BadRequestException('Technical Hotline evidence must be a valid PDF, including scanned repair orders.');
+      }
+      if (!uploader || (technicianHotlineRequired(warrantyCase) && uploader.role !== UserRole.TECHNICIAN)) {
+        throw new ForbiddenException('Kia EV Hotline PDFs must be provided by the technician.');
+      }
+    }
 
     // Validate MIME type
     const allowedMimes = ['image/jpeg', 'image/png', 'image/webp', 'video/mp4', 'video/webm', 'application/pdf', 'text/plain'];
@@ -1217,6 +1274,9 @@ export class WarrantyCasesService implements OnModuleInit {
       id: photoId || `ev_${Date.now()}`,
       ruleKey,
       name: evidenceName || oemFileName,
+      uploadedByRole: uploader?.role,
+      uploadedByUserId: uploader?.id,
+      mimeTypeVerified: ruleKey === 'technical_hotline_pdf' ? 'application/pdf' : undefined,
       mediaType,
       storageUrl: result.url,
       thumbnailUrl: result.thumbnailUrl,
@@ -1318,6 +1378,7 @@ export class WarrantyCasesService implements OnModuleInit {
     const warrantyCase = await this.caseModel.findOne({ id: caseId });
     if (!warrantyCase) throw new NotFoundException(`Warranty case ${caseId} not found`);
 
+    if (dto.ruleKey === 'technical_hotline_pdf') throw new BadRequestException('Upload the Hotline PDF file; a URL attachment cannot verify the PDF or its provider.');
     const allowsMultiplePhotos = allowsMultipleEvidencePhotos(dto.ruleKey);
     if (allowsMultiplePhotos && dto.mediaType !== MediaType.IMAGE) {
       throw new BadRequestException('Defect photos must be images.');

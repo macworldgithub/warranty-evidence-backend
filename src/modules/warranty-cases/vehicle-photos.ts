@@ -1,7 +1,7 @@
 export const VEHICLE_PHOTO_CATEGORIES = [
   { ruleKey: 'front_vehicle_photo', name: 'FRONT', description: 'Full front of the vehicle, including the number plate.', isMandatory: true },
   { ruleKey: 'rear_vehicle_photo', name: 'REAR', description: 'Full rear of the vehicle, including the number plate.', isMandatory: true },
-  { ruleKey: 'odometer_photo', name: 'ODO/DASH', description: 'Dashboard with the odometer reading clearly visible.', isMandatory: true },
+  { ruleKey: 'odometer_photo', name: 'ODOMETER IN', description: 'Dashboard with the odometer reading clearly visible.', isMandatory: true },
   { ruleKey: 'vin_photo', name: 'VIN PLATE', description: 'VIN plate with all characters clearly readable.', isMandatory: true },
   { ruleKey: 'engine_bay_photo', name: 'ENGINE BAY', description: 'Open engine bay or front electronics compartment.', isMandatory: true },
   // Preserve existing Australian passenger/driver side evidence keys.

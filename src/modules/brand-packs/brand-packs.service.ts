@@ -7,6 +7,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { IsString, IsBoolean, IsEnum, IsOptional, IsArray, IsNumber } from 'class-validator';
 import { FaultCategory, RepairStage } from '../../common/enums';
 import { BrandPack, BrandPackDocument } from '../../schemas/brand-pack.schema';
+import { minimumEvidenceRules } from './minimum-evidence';
 import { CHERY_EVIDENCE_RULES } from './chery-evidence-rules';
 
 export class CreateBrandPackDto {
@@ -26,6 +27,18 @@ export class CreateBrandPackDto {
 }
 
 export class EvaluateRulesDto {
+  @IsOptional()
+  @IsEnum(['CLAIM', 'PWA'])
+  submissionType?: 'CLAIM' | 'PWA';
+
+  @IsOptional()
+  @IsEnum(['VISUAL', 'OPERATIONAL', 'BOTH'])
+  concernType?: 'VISUAL' | 'OPERATIONAL' | 'BOTH';
+
+  @IsOptional()
+  @IsString()
+  powertrain?: string;
+
   @ApiProperty({ example: 'brand_byd' })
   @IsString()
   brandId: string;
@@ -439,7 +452,7 @@ export class BrandPacksService implements OnModuleInit {
 
       // Check noise video condition
       if (rule.ruleKey === 'video_before') {
-        if (dto.noiseFault) resolved.push(rule);
+        if (dto.concernType ? dto.concernType !== 'VISUAL' : dto.noiseFault) resolved.push(rule);
         continue;
       }
 
@@ -460,14 +473,15 @@ export class BrandPacksService implements OnModuleInit {
       resolved.push(rule);
     }
 
-    const mandatoryCount = resolved.filter((r) => r.isMandatory).length;
-    const optionalCount = resolved.length - mandatoryCount;
+    const minimumRules = minimumEvidenceRules(resolved, dto);
+    const mandatoryCount = minimumRules.filter((r) => r.isMandatory).length;
+    const optionalCount = minimumRules.length - mandatoryCount;
 
     return {
       brandPackId: pack.id,
       brandPackVersion: pack.version,
       packName: pack.name,
-      resolvedRules: resolved,
+      resolvedRules: minimumRules,
       mandatoryCount,
       optionalCount,
     };
