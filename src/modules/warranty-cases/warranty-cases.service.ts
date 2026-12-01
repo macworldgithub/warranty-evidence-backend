@@ -303,7 +303,20 @@ export class WarrantyCasesService implements OnModuleInit {
   async evidenceRequirements(caseId: string) {
     const warrantyCase = await this.caseModel.findOne({ id: caseId });
     if (!warrantyCase) throw new NotFoundException(`Warranty case ${caseId} not found`);
-    return this.submissionChecklist(warrantyCase);
+    const checklist = await this.submissionChecklist(warrantyCase);
+    const hasUnresolvedFlags = (warrantyCase.flagHistory || []).some((f: any) => !f.resolvedAt);
+    if (!hasUnresolvedFlags && checklist.missingRules.length === 0 && warrantyCase.status === 'Uploading' && typeof warrantyCase.save === 'function') {
+      warrantyCase.status = 'Awaiting Review';
+      warrantyCase.checklistSummary = {
+        ...warrantyCase.checklistSummary,
+        totalMandatory: checklist.totalMandatory,
+        completedMandatory: checklist.completedMandatory,
+        isReadyForSubmission: true,
+      };
+      warrantyCase.markModified?.('checklistSummary');
+      await warrantyCase.save();
+    }
+    return checklist;
   }
 
   private async getAdminEmails(): Promise<string[]> {
@@ -1238,7 +1251,12 @@ export class WarrantyCasesService implements OnModuleInit {
     }
     if (dto.concernType) warrantyCase.noiseFault = dto.concernType !== 'VISUAL';
     const checklist = await this.submissionChecklist(warrantyCase);
-    Object.assign(warrantyCase.checklistSummary, { totalMandatory: checklist.totalMandatory, completedMandatory: checklist.completedMandatory, isReadyForSubmission: checklist.missingRules.length === 0 });
+    const hasUnresolvedFlags = (warrantyCase.flagHistory || []).some((f: any) => !f.resolvedAt);
+    const photosReady = checklist.missingRules.length === 0;
+    if (!hasUnresolvedFlags && photosReady && warrantyCase.status === 'Uploading') {
+      warrantyCase.status = 'Awaiting Review';
+    }
+    Object.assign(warrantyCase.checklistSummary, { totalMandatory: checklist.totalMandatory, completedMandatory: checklist.completedMandatory, isReadyForSubmission: photosReady && !hasUnresolvedFlags });
     warrantyCase.markModified('checklistSummary');
     return (await warrantyCase.save()).toObject();
   }
@@ -1361,7 +1379,7 @@ export class WarrantyCasesService implements OnModuleInit {
     const hasUnresolvedFlags = warrantyCase.flagHistory.some((f) => !f.resolvedAt);
     const checklist = await this.submissionChecklist(warrantyCase);
     const photosReady = checklist.missingRules.length === 0;
-    if (!hasUnresolvedFlags && photosReady && warrantyCase.status === 'Flagged') {
+    if (!hasUnresolvedFlags && photosReady && (warrantyCase.status === 'Flagged' || warrantyCase.status === 'Uploading')) {
       warrantyCase.status = 'Awaiting Review';
       warrantyCase.checklistSummary.isReadyForSubmission = true;
     }
@@ -1477,7 +1495,7 @@ export class WarrantyCasesService implements OnModuleInit {
     const hasUnresolvedFlags = warrantyCase.flagHistory.some((f) => !f.resolvedAt);
     const checklist = await this.submissionChecklist(warrantyCase);
     const photosReady = checklist.missingRules.length === 0;
-    if (!hasUnresolvedFlags && photosReady && warrantyCase.status === 'Flagged') {
+    if (!hasUnresolvedFlags && photosReady && (warrantyCase.status === 'Flagged' || warrantyCase.status === 'Uploading')) {
       warrantyCase.status = 'Awaiting Review';
       warrantyCase.checklistSummary.isReadyForSubmission = true;
     } else if (hasUnresolvedFlags) {

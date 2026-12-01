@@ -212,4 +212,45 @@ describe('GWM Dandenong & Vehicle Inspection requirements', () => {
     });
     expect(pdf.subarray(0, 4).toString()).toBe('%PDF');
   });
+
+  it('does not require custom brand-pack video rules for Visual concerns and transitions Uploading cases to Awaiting Review', async () => {
+    const customRules = [
+      { id: 'c1', ruleKey: 'regen_braking_sweep', name: 'Regenerative Braking Deceleration Audio Video', mediaType: 'video', tier: 2, isMandatory: true },
+      { id: 'c2', ruleKey: 'steering_column_knock_audio_video', name: 'Steering Column Knock Audio Video', mediaType: 'video', tier: 2, isMandatory: true },
+    ];
+    const mandatoryItems = VEHICLE_PHOTO_CATEGORIES.filter((c) => c.isMandatory).map((c) => ({
+      ruleKey: c.ruleKey, mediaType: 'image', storageUrl: `/uploads/${c.ruleKey}.jpg`,
+    }));
+    const doc: any = {
+      id: 'CASE-VIS-1',
+      siteId: 'site_dandenong_gwm',
+      brandId: 'brand_chery',
+      submissionType: 'PWA',
+      concernType: 'VISUAL',
+      causalPartNumber: 'PART-1',
+      status: 'Uploading',
+      flagHistory: [],
+      checklistSummary: { totalMandatory: 19, completedMandatory: 17, isReadyForSubmission: false },
+      evidenceItems: [
+        ...mandatoryItems,
+        { ruleKey: 'technical_hotline_pdf', mediaType: 'document', mimeTypeVerified: 'application/pdf', storageUrl: '/uploads/hotline.pdf' },
+        { ruleKey: 'failure_images', mediaType: 'image', storageUrl: '/uploads/defect.jpg' },
+        { ruleKey: 'part_barcode', mediaType: 'image', storageUrl: '/uploads/part.jpg' },
+      ],
+      markModified: jest.fn(),
+      save: jest.fn(async () => ({ toObject: () => doc })),
+    };
+    const caseModel: any = { findOne: jest.fn(async () => doc) };
+    const service = new WarrantyCasesService(
+      caseModel,
+      { findOne: () => ({ lean: async () => null }) } as never,
+      { evaluateRules: async () => ({ resolvedRules: customRules, optionalCount: 0 }) } as never,
+      {} as never, {} as never, {} as never, {} as never,
+    );
+
+    const checklist = await service.evidenceRequirements('CASE-VIS-1');
+    expect(checklist.missingRules).toEqual([]);
+    expect(doc.status).toBe('Awaiting Review');
+    expect(doc.checklistSummary.isReadyForSubmission).toBe(true);
+  });
 });
