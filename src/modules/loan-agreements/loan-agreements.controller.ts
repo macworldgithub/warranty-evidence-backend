@@ -92,7 +92,7 @@ export class LoanAgreementsController {
   async reserveLoaner(@Body() dto: ReserveLoanerDto, @Headers('authorization') authorization?: string) {
     const user = await this.authService.resolveUserFromAuthorization(authorization);
     this.assertSiteAccess(user, dto.siteId);
-    return this.reservations.reserve(dto);
+    return this.reservations.reserve(dto, user);
   }
 
   @Post('reservations/:id/cancel')
@@ -118,6 +118,7 @@ export class LoanAgreementsController {
   ) {
     const user = await this.authService.resolveUserFromAuthorization(authorization);
     this.assertSiteAccess(user, dto.siteId);
+    if (dto.reservationId) this.assertSiteAccess(user, (await this.reservations.find(dto.reservationId)).siteId);
     return this.service.issueAgreement(dto, user);
   }
 

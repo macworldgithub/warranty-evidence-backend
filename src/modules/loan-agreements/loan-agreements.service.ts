@@ -521,9 +521,13 @@ export class LoanAgreementsService implements OnModuleInit {
     if (dto.siteName !== undefined) agreement.siteName = dto.siteName;
 
     if (dto.outbound) {
+      // Ownership is assigned from the authenticated issuer and cannot be
+      // transferred by editing inspection fields (including an admin edit).
       agreement.outbound = {
         ...(agreement.outbound as any),
         ...dto.outbound,
+        issuedByStaffId: agreement.outbound.issuedByStaffId,
+        issuedByStaffName: agreement.outbound.issuedByStaffName,
       };
     }
 

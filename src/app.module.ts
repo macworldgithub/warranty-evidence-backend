@@ -30,6 +30,7 @@ import { HoistsModule } from './modules/hoists/hoists.module';
 import { BulletinsModule } from './modules/bulletins/bulletins.module';
 import { HistoricalArchiveModule } from './modules/historical-archive/historical-archive.module';
 import { InvitationsModule } from './modules/invitations/invitations.module';
+import { TdlModule } from './modules/tdl/tdl.module';
 
 @Module({
   imports: [
@@ -79,6 +80,7 @@ import { InvitationsModule } from './modules/invitations/invitations.module';
     BulletinsModule,
     HistoricalArchiveModule,
     InvitationsModule,
+    TdlModule,
   ],
   controllers: [AppController],
   providers: [AppService],

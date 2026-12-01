@@ -31,7 +31,7 @@ export class LoanReservationsService implements OnModuleInit {
     }))).sort((a, b) => a.startAt.localeCompare(b.startAt));
   }
 
-  async reserve(dto: ReserveLoanerDto) {
+  async reserve(dto: ReserveLoanerDto, user?: { id: string; name: string }) {
     const start = new Date(dto.startAt).getTime();
     const end = new Date(dto.endAt).getTime();
     if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start || end <= Date.now()) {
@@ -49,6 +49,7 @@ export class LoanReservationsService implements OnModuleInit {
     }
     const booking = {
       id: randomUUID(), loanerNumber: dto.loanerNumber,
+      createdById: user?.id, createdByName: user?.name,
       customerName: dto.customerName.trim(), customerMobile: dto.customerMobile.trim(),
       rego,
       startAt: new Date(start).toISOString(), endAt: new Date(end).toISOString(), status: 'RESERVED',
