@@ -4,7 +4,7 @@ jest.mock('@nestjs/config', () => ({
     get(key: string) { return this.values[key]; }
   },
 }));
-import { BadGatewayException, BadRequestException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, GatewayTimeoutException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InfoAgentService, normalizeInfoAgentResponse } from './infoagent.service';
 
@@ -33,8 +33,8 @@ describe('Sales Floor-compatible InfoAgent NEVDIS client', () => {
   let fetchMock: jest.SpiedFunction<typeof fetch>;
   let service: InfoAgentService;
   beforeEach(() => {
-    fetchMock = jest.spyOn(global, 'fetch');
-    service = new InfoAgentService(new ConfigService({ INFOAGENT_CLIENT_ID: 'test-client', INFOAGENT_CLIENT_SECRET: 'private-test-secret' }));
+    fetchMock = jest.spyOn(global, 'fetch').mockRejectedValue(new Error('Unmocked network access is blocked in this test.'));
+    service = new InfoAgentService(new ConfigService({ INFOAGENT_CLIENT_ID: 'test-client', INFOAGENT_CLIENT_SECRET: 'private-test-secret', INFOAGENT_CACHE_TTL_MS: '0' }));
   });
   afterEach(() => { jest.restoreAllMocks(); jest.useRealTimers(); });
 
@@ -92,13 +92,13 @@ describe('Sales Floor-compatible InfoAgent NEVDIS client', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
-  it('uses configured auth/base URLs and the same configurable timeout for both requests', async () => {
+  it('uses configured auth/base URLs and a single overall lookup deadline', async () => {
     const timeouts = jest.spyOn(AbortSignal, 'timeout');
     service = new InfoAgentService(new ConfigService({ INFOAGENT_CLIENT_ID: 'id', INFOAGENT_CLIENT_SECRET: 'secret', INFOAGENT_BASE_URL: 'https://reports.example.test/', INFOAGENT_AUTH_URL: 'https://auth.example.test/token/', INFOAGENT_TIMEOUT_MS: '2500' }));
     fetchMock.mockResolvedValueOnce(response(token)).mockResolvedValueOnce(response(raw));
     await service.lookupVehicle({ rego: 'TEST01' });
     expect(fetchMock.mock.calls.map(call => call[0])).toEqual(['https://auth.example.test/token', 'https://reports.example.test/nevdis/v1/vehicle-report']);
-    expect(timeouts.mock.calls).toEqual([[2500], [2500]]);
+    expect(timeouts.mock.calls).toEqual([[2500]]);
   });
 
   it('refreshes a rejected bearer token once', async () => {
@@ -174,5 +174,80 @@ describe('Sales Floor NEVDIS normalization', () => {
     const result = normalizeInfoAgentResponse({ result: { responseCode: 'SUCCESS', vehicles: [{ extendedData: { makeCode: 'FORD', modelCode: 'TEST' } }] } }, 'test01', 'nsw');
     expect(result).toMatchObject({ rego: 'TEST01', state: 'NSW', make: 'FORD', model: 'TEST', vin: '', year: null, registration: { status: 'UNKNOWN', expiryDate: null }, warnings: [] });
     expect(result).not.toHaveProperty('powertrain');
+  });
+});
+
+
+describe('InfoAgent lookup performance and retry guarantees', () => {
+  let fetchMock: jest.SpiedFunction<typeof fetch>;
+  let service: InfoAgentService;
+  beforeEach(() => {
+    fetchMock = jest.spyOn(global, 'fetch').mockRejectedValue(new Error('Unmocked network access is blocked in this test.'));
+    service = new InfoAgentService(new ConfigService({ INFOAGENT_CLIENT_ID: 'test', INFOAGENT_CLIENT_SECRET: 'secret', INFOAGENT_CACHE_TTL_MS: '1000' }));
+  });
+  afterEach(() => { jest.restoreAllMocks(); jest.useRealTimers(); });
+
+  it('reuses recent successful Rego and subsequent VIN reports without another paid request', async () => {
+    fetchMock.mockResolvedValueOnce(response(token)).mockResolvedValueOnce(response(raw));
+    const first = await service.lookupVehicle({ rego: 'TEST01', state: 'VIC' });
+    const repeated = await service.lookupVehicle({ rego: 'TEST01', state: 'VIC' });
+    const byVin = await service.lookupByVin({ vin: normalized.vin });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(first?.lookupTiming?.cache).toBe('miss');
+    expect(repeated?.lookupTiming).toMatchObject({ cache: 'hit', providerMs: 0, authMs: 0 });
+    expect(byVin?.vin).toBe(first?.vin);
+    expect(byVin?.lookupTiming?.cache).toBe('hit');
+    expect(Object.keys(repeated!)).not.toContain('lookupTiming');
+  });
+
+  it('does not share returned mutable metadata or reuse a report for another state', async () => {
+    fetchMock.mockResolvedValueOnce(response(token)).mockResolvedValueOnce(response(raw)).mockResolvedValueOnce(response(raw));
+    const first = await service.lookupVehicle({ rego: 'TEST01', state: 'VIC' });
+    first!.make = 'CHANGED';
+    expect((await service.lookupVehicle({ rego: 'TEST01', state: 'VIC' }))?.make).toBe('FORD');
+    await service.lookupVehicle({ rego: 'TEST01', state: 'NSW' });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('expires cached results and refetches without discarding a valid OAuth token', async () => {
+    jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+    fetchMock.mockResolvedValueOnce(response(token)).mockResolvedValueOnce(response(raw)).mockResolvedValueOnce(response(raw));
+    await service.lookupVehicle({ rego: 'TEST01' });
+    jest.setSystemTime(Date.now() + 1001);
+    expect((await service.lookupVehicle({ rego: 'TEST01' }))?.lookupTiming?.cache).toBe('miss');
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([404, 429, 503])('does not cache a failed %s lookup, allowing an immediate retry', async status => {
+    fetchMock.mockResolvedValueOnce(response(token)).mockResolvedValueOnce(response({}, status)).mockResolvedValueOnce(response(raw));
+    await expect(service.lookupVehicle({ rego: 'TEST01' })).rejects.toThrow();
+    await expect(service.lookupVehicle({ rego: 'TEST01' })).resolves.toEqual(normalized);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not cache a mismatched or incomplete identity', async () => {
+    const mismatch = { result: { responseCode: 'SUCCESS', vehicles: [{ ...vehicle, identification: { plate: 'OTHER', state: 'VIC', vin: '' } }] } };
+    fetchMock.mockResolvedValueOnce(response(token)).mockResolvedValueOnce(response(mismatch)).mockResolvedValueOnce(response(raw));
+    await service.lookupVehicle({ rego: 'TEST01' });
+    expect((await service.lookupVehicle({ rego: 'TEST01' }))?.vin).toBe(normalized.vin);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('uses the same deadline signal for OAuth and the report rather than resetting the clock', async () => {
+    fetchMock.mockResolvedValueOnce(response(token)).mockResolvedValueOnce(response(raw));
+    await service.lookupVehicle({ rego: 'TEST01' });
+    expect(fetchMock.mock.calls[0][1]!.signal).toBe(fetchMock.mock.calls[1][1]!.signal);
+  });
+
+  it('times out slow response bodies and leaves failures retryable', async () => {
+    service = new InfoAgentService(new ConfigService({ INFOAGENT_CLIENT_ID: 'test', INFOAGENT_CLIENT_SECRET: 'secret', INFOAGENT_TIMEOUT_MS: '30' }));
+    fetchMock.mockResolvedValueOnce(response(token)).mockResolvedValueOnce({ ok: true, status: 200, json: () => new Promise(() => {}) } as Response).mockResolvedValueOnce(response(raw));
+    // Keep the process alive while the native AbortSignal timeout (unref'ed) fires.
+    const keepAlive = setTimeout(() => {}, 1000);
+    try {
+      await expect(service.lookupVehicle({ rego: 'TEST01' })).rejects.toBeInstanceOf(GatewayTimeoutException);
+      await expect(service.lookupVehicle({ rego: 'TEST01' })).resolves.toEqual(normalized);
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    } finally { clearTimeout(keepAlive); }
   });
 });

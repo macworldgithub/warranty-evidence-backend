@@ -70,6 +70,16 @@ After deploying, rebuilding and restarting the backend process, run `node tools/
 
 Verification: development API Rego and VIN lookups succeeded with the configured client; both shared one token. The normalized live Rego response matched Sales Floor's normalizer field for field. Automated tests cover the request/auth contract, token reuse and renewal, no-result behavior, provider failures, normalization, risk warnings and Warranty's adapters/fallback.
 
+### Registration lookup performance
+
+The Warranty Portal new-ticket form and PWA warranty vehicle step both use the existing authenticated `POST /api/v1/vehicle/decode-rego` endpoint. They require a registration and state, populate the returned VIN and available details without an extra VIN lookup, disable duplicate clicks, cancel stale requests when inputs change, and offer retry/manual VIN entry. Their lookup deadline is 12 seconds, allowing transport headroom around the provider client's default 10-second overall budget.
+
+`INFOAGENT_TIMEOUT_MS` now covers OAuth, the report response body and the single permitted 401 refresh together; it is not restarted for each upstream request. Successful matching identities are cached in memory for `INFOAGENT_CACHE_TTL_MS` (default 60000, maximum 300000; 0 disables). The cache is bounded to 256 entries and scoped by registration/state or VIN. A Rego report can satisfy a subsequent VIN request. No results, invalid identities, mismatches and provider failures are not cached. Existing concurrent-request and OAuth coalescing are retained. The full report products and risk warnings are preserved.
+
+Rego responses include `lookupTiming` with OAuth, provider, normalization and total milliseconds, cache status and cached age when applicable. `Server-Timing` additionally measures session validation and endpoint time. Provider debug logs contain timing values without plates, VINs, tokens or credentials. These timings distinguish slow provider calls from authentication/session or local processing delays after deployment.
+
+For an isolated benchmark, run `node -r ts-node/register test/rego-performance.benchmark.ts` (optionally pass a pre-change service snapshot as the final argument for before/after comparison). It intercepts every fetch, blocks real network access, does not read `.env`, and writes `test-results/rego-performance.json`. The controlled comparison used a simulated 50ms OAuth response and 200ms report: repeated requests averaged 207.40ms before and 0.04ms after; five sequential report requests became one. Cold lookup timing was essentially unchanged (286.86ms versus 271.61ms, including local scheduling overhead). These are controlled measurements, not live production provider latency. No live paid-service lookup was made for this change, as requested.
+
 ## Chery evidence flow
 
 Chery uses the 20 rules in `tools/templates/chery_evidence_rules_template.csv` rather than the common brand pack. Backend startup installs the published Chery pack on existing databases as well as fresh ones, when there is no published Chery pack and the built-in template has not already been installed or archived. Existing administrator packs are preserved. To replace a custom pack, create a Chery draft using **Chery evidence checklist (20 requirements)** in the portal, review it, and publish it.

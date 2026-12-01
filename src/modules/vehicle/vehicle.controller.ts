@@ -1,4 +1,5 @@
-import { Controller, Post, Body, Headers } from '@nestjs/common';
+import type { Response } from 'express';
+import { Controller, Post, Body, Res, Headers } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiBody } from '@nestjs/swagger';
 import { VehicleService, DecodeVinDto, DecodedVehicleResponseDto } from './vehicle.service';
 import { AuthService } from '../auth/auth.service';
@@ -20,9 +21,17 @@ export class VehicleController {
   @ApiResponse({ status: 200, description: 'Vehicle identification details' })
   @ApiResponse({ status: 404, description: 'Registration not found' })
   @ApiResponse({ status: 503, description: 'InfoAgent unavailable or vehicle-report access not enabled' })
-  async decodeRego(@Body() dto: DecodeRegoDto, @Headers('authorization') authorization?: string) {
+  @ApiResponse({ status: 504, description: 'Overall provider lookup deadline exceeded; retry is available' })
+  async decodeRego(@Body() dto: DecodeRegoDto, @Headers('authorization') authorization?: string, @Res({ passthrough: true }) response?: Response) {
+    const started = performance.now();
     await this.auth.resolveUserFromAuthorization(authorization);
-    return this.regoService.decodeRego(dto);
+    const sessionMs = performance.now() - started;
+    const vehicle = await this.regoService.decodeRego(dto);
+    const timing = vehicle.lookupTiming;
+    response?.setHeader('Server-Timing', `session;dur=${sessionMs.toFixed(1)}, oauth;dur=${(timing?.authMs || 0).toFixed(1)}, provider;dur=${(timing?.providerMs || 0).toFixed(1)}, lookup;dur=${(performance.now() - started).toFixed(1)}`);
+    if (timing) response?.appendHeader('Server-Timing', `processing;dur=${timing.processingMs.toFixed(1)}, cache;desc="${timing.cache}"`);
+    response?.setHeader('Cache-Control', 'no-store');
+    return vehicle;
   }
 
   @Post('decode-vin')

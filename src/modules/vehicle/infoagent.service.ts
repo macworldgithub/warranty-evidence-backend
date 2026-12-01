@@ -1,4 +1,4 @@
-import { BadGatewayException, BadRequestException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadGatewayException, BadRequestException, Injectable, Logger, GatewayTimeoutException, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 const DEFAULT_BASE_URL = 'https://api.dev.infoagent.com.au';
@@ -7,7 +7,10 @@ const REPORT_PATH = '/nevdis/v1/vehicle-report';
 // Same products as booran-sales-floor-backend/lib/infoagent.js.
 const PRODUCTS = ['VEHICLE_AGE', 'EXTENDED_DATA', 'HIGH_PERFORMANCE_INFO', 'REGISTRATION', 'STOLEN_INFO', 'WRITTEN_OFF_INFO'];
 
+export interface LookupTiming { totalMs: number; authMs: number; providerMs: number; processingMs: number; cache: 'miss' | 'hit' | 'coalesced'; cachedAgeMs?: number; }
+
 export interface InfoAgentVehicle {
+  lookupTiming?: LookupTiming;
   rego: string;
   state: string;
   vin: string;
@@ -71,6 +74,8 @@ export function normalizeInfoAgentResponse(raw: any, requestedPlate?: string, re
 
 @Injectable()
 export class InfoAgentService {
+  private readonly logger = new Logger(InfoAgentService.name);
+  private readonly results = new Map<string, { value: InfoAgentVehicle; createdAt: number }>();
   private token?: { value: string; expiresAt: number };
   private tokenRequest?: Promise<string>;
   private readonly pending = new Map<string, Promise<InfoAgentVehicle | null>>();
@@ -94,15 +99,15 @@ export class InfoAgentService {
     return Number.isFinite(value) && value > 0 ? value : 10000;
   }
 
-  private async accessToken(): Promise<string> {
+  private async accessToken(signal: AbortSignal): Promise<string> {
     if (this.token && this.token.expiresAt > Date.now() + 60000) return this.token.value;
     if (this.tokenRequest) return this.tokenRequest;
-    this.tokenRequest = this.obtainToken();
+    this.tokenRequest = this.obtainToken(signal);
     try { return await this.tokenRequest; }
     finally { this.tokenRequest = undefined; }
   }
 
-  private async obtainToken(): Promise<string> {
+  private async obtainToken(signal: AbortSignal): Promise<string> {
     if (!this.isConfigured()) throw new ServiceUnavailableException('InfoAgent credentials are not configured.');
     const clientId = this.config.get<string>('INFOAGENT_CLIENT_ID');
     const clientSecret = this.config.get<string>('INFOAGENT_CLIENT_SECRET');
@@ -115,7 +120,7 @@ export class InfoAgentService {
           Authorization: 'Basic ' + Buffer.from(`${clientId}:${clientSecret}`).toString('base64'),
           'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json',
         },
-        body: 'grant_type=client_credentials', signal: AbortSignal.timeout(this.timeoutMs()), redirect: 'error',
+        body: 'grant_type=client_credentials', signal, redirect: 'error',
       });
       if (!response.ok) throw new Error('Token rejected');
       const data = await response.json();
@@ -140,38 +145,112 @@ export class InfoAgentService {
     return this.report({ vin: vin.trim().toUpperCase() });
   }
 
-  private async report(identifier: { plate: string; state: string } | { vin: string }, plate?: string, state?: string): Promise<InfoAgentVehicle | null> {
-    const key = JSON.stringify(identifier);
-    const existing = this.pending.get(key);
-    if (existing) return existing;
-    const request = this.requestReport(identifier, plate, state);
-    this.pending.set(key, request);
-    try { return await request; }
-    finally { this.pending.delete(key); }
+  private cacheTtlMs(): number {
+    const value = Number(this.config.get<string>('INFOAGENT_CACHE_TTL_MS') ?? '60000');
+    return Number.isFinite(value) && value >= 0 ? Math.min(value, 300000) : 60000;
   }
 
-  private async requestReport(identifier: { plate: string; state: string } | { vin: string }, plate?: string, state?: string): Promise<InfoAgentVehicle | null> {
+  private measured(vehicle: InfoAgentVehicle | null, timing: LookupTiming): InfoAgentVehicle | null {
+    if (!vehicle) return null;
+    const copy = structuredClone(vehicle);
+    // Keep diagnostic metadata out of shared vehicle data and cached snapshots.
+    Object.defineProperty(copy, 'lookupTiming', { value: timing, enumerable: false });
+    return copy;
+  }
+
+  private remember(key: string, vehicle: InfoAgentVehicle) {
+    if (!this.cacheTtlMs()) return;
+    if (this.results.size >= 256) this.results.delete(this.results.keys().next().value!);
+    this.results.set(key, { value: structuredClone(vehicle), createdAt: Date.now() });
+  }
+
+  private async report(identifier: { plate: string; state: string } | { vin: string }, plate?: string, state?: string): Promise<InfoAgentVehicle | null> {
+    const started = performance.now();
+    const key = JSON.stringify(identifier);
+    const cached = this.results.get(key);
+    if (cached && Date.now() - cached.createdAt < this.cacheTtlMs()) {
+      return this.measured(cached.value, { totalMs: performance.now() - started, authMs: 0, providerMs: 0, processingMs: 0, cache: 'hit', cachedAgeMs: Date.now() - cached.createdAt });
+    }
+    if (cached) this.results.delete(key);
+    const existing = this.pending.get(key);
+    if (existing) {
+      const vehicle = await existing;
+      return this.measured(vehicle, { ...vehicle?.lookupTiming, totalMs: performance.now() - started, authMs: 0, providerMs: 0, processingMs: 0, cache: 'coalesced' });
+    }
+    const timing: LookupTiming = { totalMs: 0, authMs: 0, providerMs: 0, processingMs: 0, cache: 'miss' };
+    // One deadline covers OAuth, report, response body, and the single 401 refresh.
+    const signal = AbortSignal.timeout(this.timeoutMs());
+    const progress: { field?: 'authMs' | 'providerMs'; startedAt: number } = { startedAt: started };
+    let onAbort: () => void;
+    const expired = new Promise<never>((_, reject) => {
+      onAbort = () => reject(new GatewayTimeoutException('Vehicle lookup timed out. Please retry, or enter the VIN manually.'));
+      signal.addEventListener('abort', onAbort, { once: true });
+    });
+    const request = Promise.race([this.requestReport(identifier, timing, signal, progress, plate, state), expired]).then(vehicle => {
+      timing.totalMs = performance.now() - started;
+      const matches = vehicle && /^[A-HJ-NPR-Z0-9]{17}$/.test(vehicle.vin) &&
+        ('vin' in identifier ? vehicle.vin === identifier.vin : vehicle.rego.replace(/[ -]/g, '') === plate && vehicle.state === state);
+      if (matches) {
+        this.remember(key, vehicle);
+        // The Rego report already contains VIN details: a follow-up VIN request
+        // should reuse the same report rather than purchase it again.
+        this.remember(JSON.stringify({ vin: vehicle.vin }), vehicle);
+      }
+      return this.measured(vehicle, timing);
+    });
+    this.pending.set(key, request);
+    try { return await request; }
+    finally {
+      signal.removeEventListener('abort', onAbort!);
+      this.pending.delete(key);
+      const metrics = { ...timing, totalMs: performance.now() - started };
+      if (progress.field) metrics[progress.field] += performance.now() - progress.startedAt;
+      this.logger.debug(JSON.stringify({ event: 'vehicle_provider_lookup', ...metrics }));
+    }
+  }
+
+  private async requestReport(identifier: { plate: string; state: string } | { vin: string }, timing: LookupTiming, signal: AbortSignal, progress: { field?: 'authMs' | 'providerMs'; startedAt: number }, plate?: string, state?: string): Promise<InfoAgentVehicle | null> {
     for (let attempt = 0; attempt < 2; attempt++) {
-      const token = await this.accessToken();
+      const authStarted = performance.now();
+      progress.field = 'authMs'; progress.startedAt = authStarted;
+      let token: string;
+      try { token = await this.accessToken(signal); }
+      finally { timing.authMs += performance.now() - authStarted; progress.field = undefined; }
+      signal.throwIfAborted();
       let response: Response;
+      const providerStarted = performance.now();
+      progress.field = 'providerMs'; progress.startedAt = providerStarted;
       try {
         const baseUrl = this.endpoint(this.config.get<string>('INFOAGENT_BASE_URL') || DEFAULT_BASE_URL);
         response = await fetch(baseUrl + REPORT_PATH, {
           method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json' },
-          body: JSON.stringify({ ...identifier, products: PRODUCTS }),
-          signal: AbortSignal.timeout(this.timeoutMs()), redirect: 'error',
+          body: JSON.stringify({ ...identifier, products: PRODUCTS }), signal, redirect: 'error',
         });
-      } catch { throw new ServiceUnavailableException('InfoAgent lookup is temporarily unavailable. Please retry.'); }
-      if (response.status === 401 && attempt === 0) {
-        if (this.token?.value === token) this.token = undefined;
-        continue;
+        if (response.status === 401 && attempt === 0) {
+          timing.providerMs += performance.now() - providerStarted; progress.field = undefined;
+          if (this.token?.value === token) this.token = undefined;
+          await response.body?.cancel();
+          continue;
+        }
+        if (response.status === 403) throw new ServiceUnavailableException('InfoAgent NEVDIS access is not enabled for this client. Please contact your administrator.');
+        if (response.status === 404 || response.status === 204) throw new NotFoundException('No vehicle found for this identifier.');
+        if (response.status === 400 || response.status === 422) throw new BadRequestException('InfoAgent could not process this vehicle identifier.');
+        if (!response.ok) throw new ServiceUnavailableException('InfoAgent lookup is temporarily unavailable. Please retry.');
+        let raw: unknown;
+        try { raw = await response.json(); }
+        catch { throw new BadGatewayException('InfoAgent returned an invalid vehicle report.'); }
+        timing.providerMs += performance.now() - providerStarted; progress.field = undefined;
+        const processingStarted = performance.now();
+        const vehicle = normalizeInfoAgentResponse(raw, plate, state);
+        timing.processingMs += performance.now() - processingStarted;
+        return vehicle;
+      } catch (error) {
+        if (progress.field === 'providerMs') timing.providerMs += performance.now() - providerStarted;
+        progress.field = undefined;
+        if (signal.aborted) throw new GatewayTimeoutException('Vehicle lookup timed out. Please retry, or enter the VIN manually.');
+        if (error instanceof BadGatewayException || error instanceof BadRequestException || error instanceof NotFoundException || error instanceof ServiceUnavailableException) throw error;
+        throw new ServiceUnavailableException('InfoAgent lookup is temporarily unavailable. Please retry.');
       }
-      if (response.status === 403) throw new ServiceUnavailableException('InfoAgent NEVDIS access is not enabled for this client. Please contact your administrator.');
-      if (response.status === 404 || response.status === 204) throw new NotFoundException('No vehicle found for this identifier.');
-      if (response.status === 400 || response.status === 422) throw new BadRequestException('InfoAgent could not process this vehicle identifier.');
-      if (!response.ok) throw new ServiceUnavailableException('InfoAgent lookup is temporarily unavailable. Please retry.');
-      try { return normalizeInfoAgentResponse(await response.json(), plate, state); }
-      catch { throw new BadGatewayException('InfoAgent returned an invalid vehicle report.'); }
     }
     throw new ServiceUnavailableException('InfoAgent authentication failed. Please retry.');
   }

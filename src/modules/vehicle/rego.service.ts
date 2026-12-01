@@ -18,7 +18,7 @@ export class RegoService {
     const validVin = /^[A-HJ-NPR-Z0-9]{17}$/.test(vehicle.vin);
     return {
       ...vehicle, rego, state: dto.state, vin: validVin ? vehicle.vin : undefined,
-      provider: vehicle.source,
+      provider: vehicle.source, lookupTiming: vehicle.lookupTiming,
       requiresManualConfirm: !validVin || !vehicle.make || !vehicle.model || !vehicle.year,
     };
   }

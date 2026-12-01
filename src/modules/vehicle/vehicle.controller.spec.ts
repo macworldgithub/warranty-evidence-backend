@@ -73,4 +73,15 @@ describe('registered Warranty Rego HTTP route', () => {
     expect(rego.decodeRego).toHaveBeenCalledWith(expect.objectContaining({ rego: '1GAT832', state: 'VIC' }));
     expect(response.body).toMatchObject({ rego: '1GAT832', state: 'VIC', make: 'Ford' });
   });
+  it('exposes session/provider timings and prevents browser caching of identity responses', async () => {
+    auth.resolveUserFromAuthorization.mockResolvedValue({ id: 'test-tech' });
+    rego.decodeRego.mockResolvedValue({ rego: 'ABC123', state: 'VIC', vin: '1HGCM82633A004352', lookupTiming: { totalMs: 15, authMs: 2, providerMs: 12, processingMs: 1, cache: 'miss' } });
+    const response = await request(app.getHttpServer()).post('/api/v1/vehicle/decode-rego')
+      .set('Authorization', 'Bearer test-session').send({ rego: 'ABC123', state: 'VIC' }).expect(201);
+    expect(response.headers['server-timing']).toContain('oauth;dur=2.0');
+    expect(response.headers['server-timing']).toContain('provider;dur=12.0');
+    expect(response.headers['server-timing']).toContain('session;dur=');
+    expect(response.headers['cache-control']).toBe('no-store');
+  });
+
 });
