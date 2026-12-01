@@ -1,16 +1,16 @@
 {
   "scope": "Controlled local benchmark; no paid provider calls. Simulated OAuth 50ms, report 200ms.",
   "before": {
-    "coldMs": 286.86,
-    "repeatedMeanMs": 207.4,
-    "regoToVinFollowupMs": 206.66,
+    "coldMs": 295.21,
+    "repeatedMeanMs": 206.24,
+    "regoToVinFollowupMs": 220.05,
     "reportRequests": 5,
     "authentications": 1
   },
   "after": {
-    "coldMs": 271.61,
-    "repeatedMeanMs": 0.04,
-    "regoToVinFollowupMs": 0.06,
+    "coldMs": 293.71,
+    "repeatedMeanMs": 0.07,
+    "regoToVinFollowupMs": 0.08,
     "reportRequests": 1,
     "authentications": 1
   }
