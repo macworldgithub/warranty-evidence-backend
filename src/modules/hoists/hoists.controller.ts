@@ -1,4 +1,8 @@
-import { assertSiteAccess, siteScope } from '../../common/site-access';
+import { assertAnySiteAccess, siteScope } from '../../common/site-access';
+import { Hoist } from '../../schemas/hoist.schema';
+
+// A hoist in a shared workshop (e.g. Southland) is usable by any of its sites.
+const hoistSites = (hoist: Hoist) => [hoist.siteId, ...(hoist.siteIds || [])];
 import { AuthService } from '../auth/auth.service';
 import { AssignHoistDto, ReleaseHoistDto } from './assignment.dto';
 import { Controller, Get, Post, Patch, Param, Query, Body, Headers, ForbiddenException } from '@nestjs/common';
@@ -40,7 +44,7 @@ export class HoistsController {
   ) {
     const user = await this.authService.resolveUserFromAuthorization(authorization);
     const scope = siteScope(user, siteId);
-    if (hoistId) assertSiteAccess(user, (await this.hoistsService.findOne(hoistId)).siteId);
+    if (hoistId) assertAnySiteAccess(user, hoistSites(await this.hoistsService.findOne(hoistId)));
     return this.hoistsService.getInspections(hoistId, facility, shiftDate, limit ? Number(limit) : 50, scope);
   }
 
@@ -49,14 +53,14 @@ export class HoistsController {
   async findOne(@Param('id') id: string, @Headers('authorization') authorization?: string) {
     const user = await this.authService.resolveUserFromAuthorization(authorization);
     const hoist = await this.hoistsService.findOne(id);
-    assertSiteAccess(user, hoist.siteId);
+    assertAnySiteAccess(user, hoistSites(hoist));
     return hoist;
   }
 
   private async assignmentUser(id: string, authorization?: string) {
     const user = await this.authService.resolveUserFromAuthorization(authorization);
     const hoist = await this.hoistsService.findOne(id);
-    assertSiteAccess(user, hoist.siteId);
+    assertAnySiteAccess(user, hoistSites(hoist));
     return user;
   }
 

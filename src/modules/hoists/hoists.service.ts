@@ -30,6 +30,7 @@ export interface SubmitInspectionDto {
 
 export interface UpdateHoistDto {
   name?: string;
+  brand?: string;
   capacityKg?: number;
   type?: string;
   status?: 'OPERATIONAL' | 'FAULT_IDENTIFIED' | 'OUT_OF_SERVICE';
@@ -51,6 +52,24 @@ export class HoistsService implements OnModuleInit {
 
   static readonly southlandSiteIds = [
     'site_chery_southland', 'site_southland_isuzu_ute', 'site_southland_kia', 'site_southland_lepas',
+  ];
+
+  /**
+   * Workshops whose hoist counts were supplied by the sites (Dev Update, 1 Dec 2026).
+   * Brand, type and capacity were not supplied, so they stay empty until a site records them.
+   * Hoists in a shared workshop are visible to every site listed in siteIds.
+   */
+  static readonly siteWorkshops = [
+    { prefix: 'hoist_cranbourne_hyundai', facility: 'cranbourne_hyundai', facilityName: 'Cranbourne Hyundai Workshop', count: 16,
+      siteIds: ['site_cranbourne_hyundai'] },
+    // Shared by the Cranbourne multi-brand rooftops. Mitsubishi and GM have no Cranbourne site yet;
+    // add their site IDs here once those sites exist.
+    { prefix: 'hoist_cranbourne_multi', facility: 'cranbourne_multi', facilityName: 'Cranbourne Multi-brand Workshop', count: 12,
+      siteIds: ['site_cranbourne_kia', 'site_cranbourne_mg', 'site_cranbourne_geely'] },
+    { prefix: 'hoist_dandenong_nissan', facility: 'dandenong_nissan', facilityName: 'Dandenong Nissan Workshop', count: 11,
+      siteIds: ['site_dandenong_nissan'] },
+    { prefix: 'hoist_frankston_chery', facility: 'frankston_chery', facilityName: 'Frankston Chery Workshop', count: 3,
+      siteIds: ['site_chery_frankston'] },
   ];
 
   async seedDefaultHoists() {
@@ -123,16 +142,20 @@ export class HoistsService implements OnModuleInit {
       { code: 'hy', name: 'Holding Yard', count: 3 },
       { code: 'ur', name: 'Used Car Reco', count: 5 },
     ];
+    // Southland is one workshop shared by all four Southland rooftops.
     let southlandNumber = 0;
     for (const area of southlandAreas) {
       for (let bay = 1; bay <= area.count; bay++) {
         const id = 'hoist_sl_' + area.code + '_' + String(bay).padStart(2, '0');
-        await this.hoistModel.updateOne({ id }, { $setOnInsert: {
-          id, hoistNumber: ++southlandNumber, name: area.name + ' Hoist ' + bay,
-          facility: 'southland', facilityName: area.name, siteId: HoistsService.southlandSiteIds[0],
-          brand: 'Unrecorded', type: 'Unrecorded', capacityKg: null,
-          status: 'OPERATIONAL', isActive: true, lockoutTagoutActive: false,
-        } }, { upsert: true });
+        await this.hoistModel.updateOne({ id }, {
+          $set: { siteIds: HoistsService.southlandSiteIds },
+          $setOnInsert: {
+            id, hoistNumber: ++southlandNumber, name: area.name + ' Hoist ' + bay,
+            facility: 'southland', facilityName: area.name, siteId: HoistsService.southlandSiteIds[0],
+            brand: '', type: '', capacityKg: null,
+            status: 'OPERATIONAL', isActive: true, lockoutTagoutActive: false,
+          },
+        }, { upsert: true });
       }
     }
 
@@ -144,8 +167,8 @@ export class HoistsService implements OnModuleInit {
         facility: 'dandenong_gwm',
         facilityName: 'Dandenong GWM',
         siteId: 'site_dandenong_gwm',
-        brand: 'Unrecorded',
-        type: 'Unrecorded',
+        brand: '',
+        type: '',
         capacityKg: null,
         status: 'OPERATIONAL',
         lockoutTagoutActive: false,
@@ -153,24 +176,62 @@ export class HoistsService implements OnModuleInit {
       });
     }
 
+    for (const workshop of HoistsService.siteWorkshops) {
+      for (let number = 1; number <= workshop.count; number++) {
+        hoistsToSeed.push({
+          id: `${workshop.prefix}_${String(number).padStart(2, '0')}`,
+          hoistNumber: number,
+          name: `Hoist ${number}`,
+          facility: workshop.facility,
+          facilityName: workshop.facilityName,
+          siteId: workshop.siteIds[0],
+          siteIds: workshop.siteIds,
+          brand: '',
+          type: '',
+          capacityKg: null,
+          status: 'OPERATIONAL',
+          lockoutTagoutActive: false,
+          isActive: true,
+        });
+      }
+    }
+
     for (const h of hoistsToSeed) {
-      const { name, ...initialFields } = h;
+      const { name, siteIds, ...initialFields } = h;
       await this.hoistModel.updateOne(
-        { id: h.id }, { $set: { name }, $setOnInsert: initialFields }, { upsert: true },
+        { id: h.id },
+        // Sharing (siteIds) is kept in sync on every start so adding a site later applies to existing hoists.
+        { $set: { name, siteIds: siteIds || [h.siteId] }, $setOnInsert: initialFields },
+        { upsert: true },
       );
     }
     // Retire the old twelfth bay without removing its inspection history.
     await this.hoistModel.updateOne({ id: 'hoist_sm_bk_12' }, { $set: { isActive: false } });
+
+    // Earlier seeds stored the placeholder "Unrecorded"; clear it so screens show nothing rather than a fake value.
+    await this.hoistModel.updateMany({ brand: 'Unrecorded' }, { $set: { brand: '' } });
+    await this.hoistModel.updateMany({ type: 'Unrecorded' }, { $set: { type: '' } });
+
+    // Let every site sharing a workshop see that workshop's existing inspection history.
+    const shared = [
+      { ids: southlandAreas.flatMap(area => Array.from({ length: area.count }, (_, i) => `hoist_sl_${area.code}_${String(i + 1).padStart(2, '0')}`)), siteIds: HoistsService.southlandSiteIds },
+      ...HoistsService.siteWorkshops.filter(w => w.siteIds.length > 1).map(w => ({
+        ids: Array.from({ length: w.count }, (_, i) => `${w.prefix}_${String(i + 1).padStart(2, '0')}`), siteIds: w.siteIds,
+      })),
+    ];
+    for (const group of shared) {
+      await this.inspectionModel.updateMany({ hoistId: { $in: group.ids } }, { $set: { siteIds: group.siteIds } });
+    }
   }
 
   private activeHoistFilter() {
-    return {
-      isActive: true,
-      $or: [
-        { facility: 'southland', hoistNumber: { $gte: 1 } },
-        { facility: { $ne: 'southland' }, hoistNumber: { $gte: 1, $lte: 11 } },
-      ],
-    };
+    // Every active, numbered hoist counts; workshops are no longer capped at 11 bays.
+    return { isActive: true, hoistNumber: { $gte: 1 } };
+  }
+
+  /** Matches records owned by, or shared with, any of the given sites. */
+  private siteFilter(siteIds: string[]) {
+    return { $or: [{ siteId: { $in: siteIds } }, { siteIds: { $in: siteIds } }] };
   }
 
   async findAll(facility?: string, siteId?: string, siteIds?: string[]): Promise<Hoist[]> {
@@ -178,8 +239,8 @@ export class HoistsService implements OnModuleInit {
     if (facility && facility !== 'all') {
       filter.facility = facility;
     }
-    if (siteIds !== undefined) filter.siteId = { $in: siteIds };
-    else if (siteId) filter.siteId = siteId;
+    const scope = siteIds !== undefined ? siteIds : siteId ? [siteId] : undefined;
+    if (scope) Object.assign(filter, this.siteFilter(scope));
     return this.hoistModel.find(filter).sort({ facility: 1, hoistNumber: 1, facilityName: 1 }).lean();
   }
 
@@ -197,7 +258,7 @@ export class HoistsService implements OnModuleInit {
       filter.facility = facility;
     }
 
-    if (siteIds !== undefined) filter.siteId = { $in: siteIds };
+    if (siteIds !== undefined) Object.assign(filter, this.siteFilter(siteIds));
     const hoists = await this.hoistModel.find(filter).lean();
     const today = new Date().toISOString().slice(0, 10);
 
@@ -252,6 +313,7 @@ export class HoistsService implements OnModuleInit {
       hoistNumber: hoist.hoistNumber,
       facility: hoist.facility,
       siteId: hoist.siteId,
+      siteIds: hoist.siteIds?.length ? hoist.siteIds : [hoist.siteId],
       inspectorId: dto.inspectorId,
       inspectorName: dto.inspectorName,
       inspectorRole: dto.inspectorRole || 'TECHNICIAN',
@@ -317,7 +379,7 @@ export class HoistsService implements OnModuleInit {
 
   async getInspections(hoistId?: string, facility?: string, shiftDate?: string, limit: number = 50, siteIds?: string[]): Promise<HoistInspection[]> {
     const filter: any = {};
-    if (siteIds !== undefined) filter.siteId = { $in: siteIds };
+    if (siteIds !== undefined) Object.assign(filter, this.siteFilter(siteIds));
     if (hoistId) filter.hoistId = hoistId;
     if (facility && facility !== 'all') filter.facility = facility;
     if (shiftDate) filter.shiftDate = shiftDate;
@@ -328,7 +390,7 @@ export class HoistsService implements OnModuleInit {
   async updateHoist(id: string, dto: UpdateHoistDto): Promise<Hoist> {
     // Only editable configuration fields may be persisted; never accept siteId,
     // assignment, identity or inspection provenance from a forged request.
-    const allowed = ['name', 'capacityKg', 'type', 'status', 'lockoutTagoutActive', 'activeFaultNotes', 'isActive'];
+    const allowed = ['name', 'brand', 'capacityKg', 'type', 'status', 'lockoutTagoutActive', 'activeFaultNotes', 'isActive'];
     const updates = Object.fromEntries(Object.entries(dto).filter(([key]) => allowed.includes(key)));
     const updated = await this.hoistModel
       .findOneAndUpdate({ id }, { $set: updates }, { returnDocument: 'after' })

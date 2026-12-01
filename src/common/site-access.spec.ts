@@ -28,7 +28,7 @@ function matches(record: any, filter: any): boolean {
     if (key === '$or') return value.some((item: any) => matches(record, item));
     if (key === '$and') return value.every((item: any) => matches(record, item));
     if (value && typeof value === 'object') {
-      if ('$in' in value) return value.$in.includes(record[key]);
+      if ('$in' in value) return Array.isArray(record[key]) ? record[key].some((item: any) => value.$in.includes(item)) : value.$in.includes(record[key]);
       if ('$ne' in value) return record[key] !== value.$ne;
       if ('$gte' in value || '$lte' in value) return record[key] >= (value.$gte ?? -Infinity) && record[key] <= (value.$lte ?? Infinity);
       if ('$regex' in value) return new RegExp(value.$regex, value.$options).test(record[key] || '');
@@ -71,8 +71,15 @@ describe('site authorization over HTTP with signed sessions', () => {
     auth = new AuthService(userModel as never, {} as never, siteModel as never, {} as never);
     auth.onModuleInit = async () => undefined;
     const sites = new SitesService(siteModel as never); sites.onModuleInit = async () => undefined;
-    const hoistModel = model([siteA, siteB].map((siteId, index) => ({ id: `hoist-${index}`, siteId, facility: 'southland', hoistNumber: index + 1, isActive: true, status: 'OPERATIONAL' })));
-    const inspectionModel = model([siteA, siteB].map((siteId, index) => ({ id: `inspection-${index}`, siteId, hoistId: `hoist-${index}`, facility: 'southland' })));
+    const hoistModel = model([
+      ...[siteA, siteB].map((siteId, index) => ({ id: `hoist-${index}`, siteId, siteIds: [siteId], facility: 'southland', hoistNumber: index + 1, isActive: true, status: 'OPERATIONAL' })),
+      // A shared workshop owned by site B but also used by site A.
+      { id: 'hoist-shared', siteId: siteB, siteIds: [siteB, siteA], facility: 'cranbourne_multi', hoistNumber: 12, isActive: true, status: 'OPERATIONAL' },
+    ]);
+    const inspectionModel = model([
+      ...[siteA, siteB].map((siteId, index) => ({ id: `inspection-${index}`, siteId, siteIds: [siteId], hoistId: `hoist-${index}`, facility: 'southland' })),
+      { id: 'inspection-shared', siteId: siteB, siteIds: [siteB, siteA], hoistId: 'hoist-shared', facility: 'cranbourne_multi' },
+    ]);
     hoists = new HoistsService(hoistModel as never, inspectionModel as never); hoists.onModuleInit = async () => undefined;
     jest.spyOn(hoists, 'submitInspection').mockImplementation(async dto => dto as never);
     jest.spyOn(hoists, 'assign').mockResolvedValue({} as never);
@@ -102,8 +109,12 @@ describe('site authorization over HTTP with signed sessions', () => {
   it.each(['TECHNICIAN', 'CLERK'])('%s lists only its assigned sites, hoists, cases, inspection logs and totals', async role => {
     expect((await get('/sites', role).expect(200)).body.map((x: any) => x.id)).toEqual([siteA]);
     expect((await get('/hoists?facility=southland', role).expect(200)).body.map((x: any) => x.id)).toEqual(['hoist-0']);
-    expect((await get('/hoists/summary', role).expect(200)).body.totalHoists).toBe(1);
-    expect((await get('/hoists/inspections', role).expect(200)).body.map((x: any) => x.id)).toEqual(['inspection-0']);
+    // Shared workshops are visible to every sharing site, including bays numbered past 11.
+    expect((await get('/hoists', role).expect(200)).body.map((x: any) => x.id)).toEqual(['hoist-0', 'hoist-shared']);
+    expect((await get('/hoists/summary', role).expect(200)).body.totalHoists).toBe(2);
+    expect((await get('/hoists/inspections', role).expect(200)).body.map((x: any) => x.id)).toEqual(['inspection-0', 'inspection-shared']);
+    await get('/hoists/hoist-shared', role).expect(200);
+    await get('/hoists/inspections?hoistId=hoist-shared', role).expect(200);
     const result = await get('/warranty-cases?search=leak&siteId=all', role).expect(200);
     expect(result.body.data.map((x: any) => x.id)).toEqual(['case-0']); expect(result.body.meta.total).toBe(1);
     expect((await get('/dashboard/kpis', role).expect(200)).body.sites).toEqual([siteA]);
@@ -137,7 +148,7 @@ describe('site authorization over HTTP with signed sessions', () => {
     await get('/warranty-cases/case-1', 'CLERK').expect(200);
     user.authorizedSiteIds = [siteB]; // stale defaultSiteId is not an additional grant
     await get('/warranty-cases/case-0', 'CLERK').expect(403);
-    expect((await get('/hoists', 'CLERK').expect(200)).body.map((x: any) => x.id)).toEqual(['hoist-1']);
+    expect((await get('/hoists', 'CLERK').expect(200)).body.map((x: any) => x.id)).toEqual(['hoist-1', 'hoist-shared']);
     user.authorizedSiteIds = [siteA];
   });
   it('denies all sites to unassigned users and requires authentication', async () => {
@@ -148,7 +159,7 @@ describe('site authorization over HTTP with signed sessions', () => {
   });
   it('retains group-wide administrator access and restricts site configuration to admins', async () => {
     expect((await get('/sites', 'ADMIN').expect(200)).body).toHaveLength(2);
-    expect((await get('/hoists', 'ADMIN').expect(200)).body).toHaveLength(2);
+    expect((await get('/hoists', 'ADMIN').expect(200)).body).toHaveLength(3);
     expect((await get('/warranty-cases', 'ADMIN').expect(200)).body.meta.total).toBe(2);
     await get('/submission-pack/case-1', 'ADMIN').expect(200);
     await request(app.getHttpServer()).patch('/sites/' + siteA).send({ name: 'Hacked' }).expect(401);

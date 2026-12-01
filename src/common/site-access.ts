@@ -15,6 +15,14 @@ export function assertSiteAccess(user: SiteUser, siteId: string): void {
   }
 }
 
+/** For records shared by several sites (e.g. a shared workshop's hoists): any one assigned site is enough. */
+export function assertAnySiteAccess(user: SiteUser, siteIds: (string | undefined)[]): void {
+  const sites = siteIds.filter((id): id is string => typeof id === 'string' && !!id);
+  if (!sites.length || (user.role !== 'ADMIN' && !sites.some(id => assignedSiteIds(user).includes(id)))) {
+    throw new ForbiddenException('This record is outside your assigned sites.');
+  }
+}
+
 export function siteScope(user: SiteUser, requestedSiteId?: string): string[] | undefined {
   if (requestedSiteId && !['all', 'ALL', 'all_sites'].includes(requestedSiteId)) {
     assertSiteAccess(user, requestedSiteId);

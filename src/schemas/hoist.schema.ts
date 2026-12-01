@@ -3,6 +3,11 @@ import { Document } from 'mongoose';
 
 export type HoistDocument = Hoist & Document;
 
+export const HOIST_FACILITIES = [
+  'hyundai_chery', 'byd_kia', 'general', 'southland', 'dandenong_gwm',
+  'cranbourne_hyundai', 'cranbourne_multi', 'dandenong_nissan', 'frankston_chery',
+];
+
 @Schema({ _id: false })
 class HoistAssignment {
   @Prop({ required: true }) id: string;
@@ -26,22 +31,28 @@ export class Hoist {
   @Prop({ required: true })
   name: string;
 
-  @Prop({ required: true, enum: ['hyundai_chery', 'byd_kia', 'general', 'southland', 'dandenong_gwm'], default: 'hyundai_chery' })
+  @Prop({ required: true, enum: HOIST_FACILITIES, default: 'hyundai_chery' })
   facility: string;
 
   @Prop({ required: true })
   facilityName: string;
 
+  /** Primary site that owns the workshop. */
   @Prop({ required: true })
   siteId: string;
 
-  @Prop({ required: true })
+  /** Every site whose staff may use this hoist (primary first). A shared workshop lists several. */
+  @Prop({ type: [String], default: undefined })
+  siteIds?: string[];
+
+  // Brand, capacity and type stay empty until a site records them; never show placeholder values.
+  @Prop({ default: '' })
   brand: string;
 
-  @Prop({ default: 4500 })
-  capacityKg: number;
+  @Prop({ type: Number, default: null })
+  capacityKg: number | null;
 
-  @Prop({ default: '2-Post Clearfloor' })
+  @Prop({ default: '' })
   type: string;
 
   @Prop({ required: true, enum: ['OPERATIONAL', 'FAULT_IDENTIFIED', 'OUT_OF_SERVICE'], default: 'OPERATIONAL' })

@@ -1,5 +1,6 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { Document } from 'mongoose';
+import { HOIST_FACILITIES } from './hoist.schema';
 
 export type HoistInspectionDocument = HoistInspection & Document;
 
@@ -34,11 +35,15 @@ export class HoistInspection {
   @Prop({ required: true })
   hoistNumber: number;
 
-  @Prop({ required: true, enum: ['hyundai_chery', 'byd_kia', 'general', 'southland', 'dandenong_gwm'] })
+  @Prop({ required: true, enum: HOIST_FACILITIES })
   facility: string;
 
   @Prop({ required: true })
   siteId: string;
+
+  /** Copied from the hoist so every site sharing the workshop sees its inspection log. */
+  @Prop({ type: [String], default: undefined })
+  siteIds?: string[];
 
   @Prop({ required: true })
   inspectorId: string;
