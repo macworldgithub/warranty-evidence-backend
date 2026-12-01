@@ -23,9 +23,9 @@ describe('private historical archive HTTP access', () => {
     await writeFile(path.join(root, 'objects', 'b'.repeat(64)), `version https://git-lfs.github.com/spec/v1\noid sha256:${'b'.repeat(64)}\nsize 3151321\n`);
     await writeFile(path.join(root, 'objects', 'c'.repeat(64)), 'partial');
     await writeFile(path.join(root, 'index.json'), JSON.stringify({ version: 1, importedAt: '2026-10-08', records: [
-      { id: 'job-one', title: 'RO 123 ABC456', organisation: 'Booran Motors', reportText: 'Recall completed', issues: [], files: [{ id: 'file-one', name: 'report.txt', originalPath: 'text/report.txt', hash, bytes: 14 }] },
+      { siteId: 'site-a', id: 'job-one', title: 'RO 123 ABC456', organisation: 'Booran Motors', reportText: 'Recall completed', issues: [], files: [{ id: 'file-one', name: 'report.txt', originalPath: 'text/report.txt', hash, bytes: 14 }] },
       { id: 'job-two', title: 'Other job', organisation: 'Booran Motors', reportText: '', issues: [], files: [] },
-      { id: 'not-hydrated', title: 'Pending server files', organisation: 'Booran Motors', reportText: '', issues: [], files: [
+      { siteId: 'site-a', id: 'not-hydrated', title: 'Pending server files', organisation: 'Booran Motors', reportText: '', issues: [], files: [
         { id: 'pointer', name: 'images.zip', hash: 'b'.repeat(64), bytes: 3151321 },
         { id: 'truncated', name: 'report.pdf', hash: 'c'.repeat(64), bytes: 755483 },
       ] },
@@ -36,7 +36,7 @@ describe('private historical archive HTTP access', () => {
         { provide: AuthService, useValue: { resolveUserFromAuthorization: async (header?: string) => {
           if (!header || header === 'Bearer expired') throw new UnauthorizedException();
           const [role, email] = header.replace('Bearer ', '').split('|');
-          return { role, email };
+          return { role, email, authorizedSiteIds: ['site-a'] };
         } } },
       ],
     }).compile();
@@ -47,6 +47,12 @@ describe('private historical archive HTTP access', () => {
   const routes = ['/historical-archive', '/historical-archive/job-one', '/historical-archive/job-one/files/file-one'];
   it.each(['clerk@dandenong.com', 'clerk@morang.com', 'clerk@skoda.com', 'sioneh@totalaftersalessolutions.com'])('permits all archive routes for %s', async email => {
     for (const route of routes) await request(app.getHttpServer()).get(route).set('Authorization', `Bearer CLERK|${email}`).expect(200).expect('Cache-Control', 'private, no-store');
+  });
+  it('hides records without a site mapping from clerks, including direct record links', async () => {
+    const result = await request(app.getHttpServer()).get('/historical-archive').set('Authorization', 'Bearer CLERK|clerk@skoda.com').expect(200);
+    expect(result.body.items.map((x: any) => x.id)).not.toContain('job-two');
+    expect(result.body.archiveTotal).toBe(2);
+    await request(app.getHttpServer()).get('/historical-archive/job-two').set('Authorization', 'Bearer CLERK|clerk@skoda.com').expect(404);
   });
   it('permits admins', async () => {
     await request(app.getHttpServer()).get(routes[0]).set('Authorization', 'Bearer ADMIN|admin@example.com').expect(200);

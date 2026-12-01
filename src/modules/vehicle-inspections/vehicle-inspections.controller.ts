@@ -1,3 +1,5 @@
+import { assertMediaAccess } from '../../common/media-access';
+import { assertSiteAccess } from '../../common/site-access';
 import { Controller, Get, Post, Patch, Param, Query, Body, Headers, BadRequestException, ForbiddenException, NotFoundException, OnModuleInit, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
 import { Connection } from 'mongoose';
@@ -16,11 +18,12 @@ export class VehicleInspectionsController implements OnModuleInit {
   private collection() { return this.connection.collection('vehicle_inspections'); }
   async onModuleInit() {
     await this.collection().createIndex({ id: 1 }, { unique: true });
+    await this.connection.collection('inspection_media_access').createIndex({ folder: 1 }, { unique: true });
     await this.collection().createIndex({ siteId: 1, vin: 1, createdAt: -1 });
   }
   private async user(authorization: string | undefined, siteId: string) {
     const user = await this.auth.resolveUserFromAuthorization(authorization);
-    if (!siteId || (user.role !== 'ADMIN' && ![user.defaultSiteId, ...(user.authorizedSiteIds || [])].includes(siteId))) throw new ForbiddenException('You are not assigned to this rooftop.');
+    assertSiteAccess(user, siteId);
     return user;
   }
   @Get()
@@ -97,6 +100,7 @@ export class VehicleInspectionsController implements OnModuleInit {
       throw new BadRequestException('Select a JPEG, PNG or WebP inspection photo.');
     }
     const scope = createHash('sha256').update(JSON.stringify([user.id, input.siteId, input.vin, input.id])).digest('hex');
+    await this.connection.collection('inspection_media_access').updateOne({ folder: `inspection_${scope}` }, { $setOnInsert: { folder: `inspection_${scope}`, siteId: input.siteId, createdBy: user.id } }, { upsert: true });
     const result = await this.storage.uploadFile(file.buffer, file.mimetype,
       `${input.ruleKey}_${input.photoId}.${extension}`, `inspection_${scope}`);
     return { storageUrl: result.url };
@@ -124,6 +128,7 @@ export class VehicleInspectionsController implements OnModuleInit {
       capturedAt: item.capturedAt, ocrExtractedText: item.ocrExtractedText, notes: item.notes,
       aiAnalysis: item.aiAnalysis, aiAnalysisId: item.aiAnalysisId,
     }));
+    for (const item of evidenceItems) if (item.storageUrl) await assertMediaAccess(this.connection, user, item.storageUrl);
     if (input.status === 'COMPLETE' && evidenceItems.some((item: any) => !item.storageUrl)) throw new BadRequestException('Finish uploading inspection evidence before completing.');
     if (input.captureMode === 'quick' && input.status === 'COMPLETE') {
       const missing = missingVehiclePhotos(evidenceItems, true);

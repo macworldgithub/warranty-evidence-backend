@@ -184,6 +184,13 @@ export class GeofenceService {
     };
   }
 
+  private presenceScope(siteIds: string[]) {
+    return [
+      { presenceSiteId: { $in: siteIds } },
+      { presenceSiteId: { $in: [null, ''] }, defaultSiteId: { $in: siteIds } },
+    ];
+  }
+
   async getSiteRoster(siteId: string, allowedSiteIds?: string[]) {
     const isAll = !siteId || siteId.toLowerCase() === 'all' || siteId === 'all_sites';
     const query: any = {
@@ -191,13 +198,9 @@ export class GeofenceService {
       isActive: true,
     };
     if (isAll && allowedSiteIds) {
-      query.$or = [
-        { presenceSiteId: { $in: allowedSiteIds } },
-        { defaultSiteId: { $in: allowedSiteIds } },
-        { authorizedSiteIds: { $in: allowedSiteIds } },
-      ];
+      query.$or = this.presenceScope(allowedSiteIds);
     } else if (!isAll) {
-      query.$or = [{ presenceSiteId: siteId }, { defaultSiteId: siteId }, { authorizedSiteIds: siteId }];
+      query.$or = this.presenceScope([siteId]);
     }
 
     const technicians = await this.userModel
@@ -242,7 +245,7 @@ export class GeofenceService {
     const isAll = !siteId || siteId === 'all' || siteId === 'all_sites';
     const siteIds = Array.isArray(siteId) ? siteId : (!isAll && siteId ? [siteId] : undefined);
     const query: any = {};
-    if (siteIds && siteIds.length > 0) {
+    if (siteIds !== undefined) {
       query['geofenceEvents.siteId'] = { $in: siteIds };
     }
     const usersWithEvents = await this.userModel
@@ -272,15 +275,11 @@ export class GeofenceService {
   async getSummary(allowedSiteIds?: string[]) {
     const query: any = { role: 'TECHNICIAN', isActive: true };
     if (allowedSiteIds) {
-      query.$or = [
-        { presenceSiteId: { $in: allowedSiteIds } },
-        { defaultSiteId: { $in: allowedSiteIds } },
-        { authorizedSiteIds: { $in: allowedSiteIds } },
-      ];
+      query.$or = this.presenceScope(allowedSiteIds);
     }
     const technicians = await this.userModel
       .find(query)
-      .select('id name presenceStatus presenceActivity presenceSiteId presenceSiteName')
+      .select('id name defaultSiteId presenceStatus presenceActivity presenceSiteId presenceSiteName')
       .lean();
 
     const onSiteCount = technicians.filter((p) => p.presenceStatus === 'ON_SITE').length;
@@ -289,7 +288,7 @@ export class GeofenceService {
 
     const sitesMap: Record<string, { onSite: number; offSite: number; total: number; siteName: string }> = {};
     for (const p of technicians) {
-      const sId = p.presenceSiteId || 'unassigned';
+      const sId = p.presenceSiteId || p.defaultSiteId || 'unassigned';
       if (!sitesMap[sId]) {
         sitesMap[sId] = { onSite: 0, offSite: 0, total: 0, siteName: p.presenceSiteName || sId };
       }

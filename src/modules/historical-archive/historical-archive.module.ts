@@ -1,3 +1,4 @@
+import { siteScope } from '../../common/site-access';
 import { Controller, Get, Headers, Param, Query, Res, Module, Injectable, ForbiddenException, NotFoundException, ServiceUnavailableException, Header } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { readFile, realpath, open } from 'fs/promises';
@@ -11,7 +12,7 @@ export function canReadArchive(user: { role: string; email: string }): boolean {
   return user.role === 'ADMIN' || (user.role === 'CLERK' && ARCHIVE_CLERKS.has(user.email.trim().toLowerCase()));
 }
 interface ArchiveFile { id: string; name: string; originalPath: string; hash: string; bytes: number }
-interface ArchiveRecord { id: string; organisation: string; title: string; sourceUrl: string; sourceFolder: string; capturedAt: string | null; reportText: string; issues: string[]; files: ArchiveFile[] }
+interface ArchiveRecord { siteId?: string; id: string; organisation: string; title: string; sourceUrl: string; sourceFolder: string; capturedAt: string | null; reportText: string; issues: string[]; files: ArchiveFile[] }
 interface ArchiveIndex { version: number; importedAt: string; records: ArchiveRecord[] }
 
 @Injectable()
@@ -29,25 +30,26 @@ export class HistoricalArchiveService {
       return index;
     } catch { throw new ServiceUnavailableException('The historical archive has not been imported or is unavailable.'); }
   }
-  async list(search = '', page = '1') {
+  async list(search = '', page = '1', siteIds?: string[]) {
     const index = await this.index();
     const term = search.trim().slice(0, 200).toLowerCase();
-    const matches = index.records.filter(record => !term || `${record.title}\n${record.reportText}`.toLowerCase().includes(term));
+    const visible = index.records.filter(record => siteIds === undefined || (!!record.siteId && siteIds.includes(record.siteId)));
+    const matches = visible.filter(record => !term || `${record.title}\n${record.reportText}`.toLowerCase().includes(term));
     const pages = Math.max(1, Math.ceil(matches.length / 25));
     const current = Math.min(pages, Math.max(1, Number.parseInt(page, 10) || 1));
-    return { organisation: 'Booran Motors', importedAt: index.importedAt, total: matches.length, archiveTotal: index.records.length, page: current, pages, items: matches.slice((current - 1) * 25, current * 25).map(({ reportText, files, ...record }) => ({ ...record, fileCount: files.length })) };
+    return { organisation: 'Booran Motors', importedAt: index.importedAt, total: matches.length, archiveTotal: visible.length, page: current, pages, items: matches.slice((current - 1) * 25, current * 25).map(({ reportText, files, ...record }) => ({ ...record, fileCount: files.length })) };
   }
-  private async record(id: string) {
+  private async record(id: string, siteIds?: string[]) {
     const record = (await this.index()).records.find(item => item.id === id);
-    if (!record) throw new NotFoundException('Archived job not found.');
+    if (!record || (siteIds !== undefined && (!record.siteId || !siteIds.includes(record.siteId)))) throw new NotFoundException('Archived job not found.');
     return record;
   }
-  async detail(id: string) {
-    const record = await this.record(id);
+  async detail(id: string, siteIds?: string[]) {
+    const record = await this.record(id, siteIds);
     return { ...record, files: record.files.map(({ hash, ...file }) => file) };
   }
-  async file(id: string, fileId: string) {
-    const file = (await this.record(id)).files.find(item => item.id === fileId);
+  async file(id: string, fileId: string, siteIds?: string[]) {
+    const file = (await this.record(id, siteIds)).files.find(item => item.id === fileId);
     if (!file || !/^[a-f0-9]{64}$/.test(file.hash)) throw new NotFoundException('Archived file not found.');
     let filename: string;
     try {
@@ -76,23 +78,21 @@ export class HistoricalArchiveController {
   private async authorize(authorization?: string) {
     const user = await this.auth.resolveUserFromAuthorization(authorization);
     if (!canReadArchive(user)) throw new ForbiddenException('You do not have access to the Booran Motors historical archive.');
+    return siteScope(user);
   }
   @Get()
   @Header('Cache-Control', 'private, no-store')
   async list(@Headers('authorization') authorization?: string, @Query('search') search?: string, @Query('page') page?: string) {
-    await this.authorize(authorization);
-    return this.archive.list(search, page);
+    return this.archive.list(search, page, await this.authorize(authorization));
   }
   @Get(':id')
   @Header('Cache-Control', 'private, no-store')
   async detail(@Param('id') id: string, @Headers('authorization') authorization?: string) {
-    await this.authorize(authorization);
-    return this.archive.detail(id);
+    return this.archive.detail(id, await this.authorize(authorization));
   }
   @Get(':id/files/:fileId')
   async download(@Param('id') id: string, @Param('fileId') fileId: string, @Headers('authorization') authorization: string | undefined, @Res() response: Response) {
-    await this.authorize(authorization);
-    const file = await this.archive.file(id, fileId);
+    const file = await this.archive.file(id, fileId, await this.authorize(authorization));
     response.setHeader('Cache-Control', 'private, no-store');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.download(file.filename, file.name);

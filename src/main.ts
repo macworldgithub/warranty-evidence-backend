@@ -1,3 +1,6 @@
+import { authorizeUploads } from './common/media-access';
+import { AuthService } from './modules/auth/auth.service';
+import { SitesService } from './modules/sites/sites.service';
 import * as dotenv from 'dotenv';
 dotenv.config();
 
@@ -28,7 +31,7 @@ async function bootstrap() {
   // Used when AWS S3 is not configured (LOCAL_UPLOAD_PATH fallback)
   const uploadsDir = path.resolve(process.env.LOCAL_UPLOAD_PATH ?? './uploads');
   if (!fs.existsSync(uploadsDir)) fs.mkdirSync(uploadsDir, { recursive: true });
-  app.use('/uploads', express.static(uploadsDir));
+
 
   // Enable CORS for frontend and mobile PWA
   app.enableCors({
@@ -36,6 +39,17 @@ async function bootstrap() {
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     exposedHeaders: ['Server-Timing'],
     credentials: true,
+  });
+
+  // Local attachments have the same live site authorization as their owner.
+  // Media elements cannot set Authorization headers, so accept the session on
+  // this GET/HEAD-only route as well. Tokens are never persisted in file URLs.
+  app.use('/uploads', authorizeUploads(app.get(AuthService), app.get(SitesService)), express.static(uploadsDir, { cacheControl: false }));
+
+  app.use('/api/v1', (_req: express.Request, res: express.Response, next: express.NextFunction) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.vary('Authorization');
+    next();
   });
 
   // Support base64 image and camera photo uploads

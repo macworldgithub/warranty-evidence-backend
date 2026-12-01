@@ -1,10 +1,10 @@
-import { Controller, ForbiddenException, Get, Headers, Param, Res, HttpStatus } from '@nestjs/common';
+import { assertSiteAccess } from '../../common/site-access';
+import { Controller, Get, Headers, Param, Res, HttpStatus } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiProduces } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { SubmissionPackService, SubmissionPackResponseDto } from './submission-pack.service';
 import { AuthService } from '../auth/auth.service';
 import { WarrantyCasesService } from '../warranty-cases/warranty-cases.service';
-import { UserRole } from '../../common/enums';
 
 @ApiTags('Submission Pack & OEM Export')
 @Controller('submission-pack')
@@ -24,9 +24,11 @@ export class SubmissionPackController {
       user.name,
     );
 
-    if (user.role === UserRole.CLERK && !user.authorizedSiteIds.includes(warrantyCase.siteId)) {
-      throw new ForbiddenException('Access denied: This warranty case is outside your assigned sites.');
-    }
+    assertSiteAccess(user, warrantyCase.siteId);
+    await this.warrantyCasesService.assertMediaReferences(user, [
+      ...(warrantyCase.evidenceItems || []).map(item => item.storageUrl),
+      ...(warrantyCase.voiceNotes || []).map(note => note.originalAudioUrl),
+    ]);
   }
 
   @Get(':caseId')

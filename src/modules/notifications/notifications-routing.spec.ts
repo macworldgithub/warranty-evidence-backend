@@ -68,3 +68,13 @@ describe('Firebase project routing', () => {
     expect(send).not.toHaveBeenCalled();
   });
 });
+
+
+it('does not disclose case push metadata to a technician after site access is revoked', async () => {
+  const account = { role: 'TECHNICIAN', authorizedSiteIds: ['site-b'], defaultSiteId: 'site-a', isActive: true, fcmTokens: [{ token: 'private-device' }] };
+  const service = new NotificationsService({ findOne: () => ({ lean: async () => account }) } as never);
+  expect(await service.getUserDeviceTokens('tech', 'site-a')).toEqual([]);
+  expect(await service.getUserDeviceTokens('tech', 'site-b')).toEqual(['private-device']);
+  account.isActive = false;
+  expect(await service.getUserDeviceTokens('tech', 'site-b')).toEqual([]);
+});

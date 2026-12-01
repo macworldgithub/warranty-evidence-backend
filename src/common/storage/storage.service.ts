@@ -122,9 +122,17 @@ export class StorageService {
   }
 
   // ─── S3 helpers ────────────────────────────────────────────────────────────
+  isManagedS3Url(storedUrl: string): boolean {
+    try {
+      const url = new URL(storedUrl);
+      return this.useS3 && url.protocol === 'https:' && url.hostname === `${this.bucket}.s3.${this.region}.amazonaws.com` && url.pathname.startsWith('/cases/');
+    } catch { return false; }
+  }
+
   /** Short-lived download URL; never sign downloads with a PUT command. */
   async getReadUrl(storedUrl: string, expiresInSeconds = 900): Promise<string> {
     if (!this.useS3 || !this.s3Client) return storedUrl;
+    if (!this.isManagedS3Url(storedUrl)) throw new Error('The attachment is outside the configured S3 bucket.');
     const key = this.s3KeyFromUrl(storedUrl);
     if (!key) return storedUrl;
     return getSignedUrl(this.s3Client, new GetObjectCommand({ Bucket: this.bucket, Key: key }), { expiresIn: expiresInSeconds });

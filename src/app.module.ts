@@ -1,3 +1,4 @@
+import { MediaModule } from './modules/media/media.module';
 import { VehicleInspectionsModule } from './modules/vehicle-inspections/vehicle-inspections.module';
 import { EvidenceAiModule } from './modules/evidence-ai/evidence-ai.module';
 import * as dns from 'dns';
@@ -57,6 +58,7 @@ import { InvitationsModule } from './modules/invitations/invitations.module';
       inject: [ConfigService],
     }),
     SitesModule,
+    MediaModule,
     BrandsModule,
     BrandPacksModule,
     WarrantyCasesModule,

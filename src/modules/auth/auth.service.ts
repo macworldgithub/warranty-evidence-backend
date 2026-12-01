@@ -340,14 +340,17 @@ export class AuthService implements OnModuleInit {
     ];
 
     for (const user of defaultUsers) {
-      const { passwordHash, ...profile } = user;
       await this.userModel.updateOne(
         { id: user.id },
-        { $set: profile, $setOnInsert: { passwordHash } },
+        { $setOnInsert: user },
         { upsert: true },
       );
     }
     console.log(`✅ Successfully synchronized ${defaultUsers.length} portal users (ADMIN & TECHNICIAN) into MongoDB`);
+  }
+
+  async registrationSites() {
+    return this.siteModel.find({ isActive: true }, { _id: 0, id: 1, name: 1, code: 1, isActive: 1 }).lean();
   }
 
   async findAllUsers(): Promise<UserProfileDto[]> {
@@ -377,11 +380,7 @@ export class AuthService implements OnModuleInit {
     const role = dto.role;
     const requestedSites = [...new Set((dto.authorizedSiteIds || []).filter(Boolean))];
     const siteId = dto.siteId || requestedSites[0] || 'site_cranbourne_byd';
-    const authorizedSiteIds = role === UserRole.ADMIN
-      ? ['site_cranbourne_byd', 'site_dandenong_multi', 'site_cheltenham_mg', 'site_berwick_toyota_ford']
-      : role === UserRole.CLERK || role === UserRole.TECHNICIAN
-        ? (requestedSites.length > 0 ? requestedSites : dto.siteId ? [dto.siteId] : [])
-        : [siteId];
+    const authorizedSiteIds = requestedSites.length ? requestedSites : dto.siteId ? [dto.siteId] : [];
 
     if (role === UserRole.CLERK && authorizedSiteIds.length === 0) {
       throw new BadRequestException('A Warranty Clerk must be assigned to at least one site.');
@@ -449,14 +448,17 @@ export class AuthService implements OnModuleInit {
     const requestedSites = dto.authorizedSiteIds
       ? [...new Set(dto.authorizedSiteIds.filter(Boolean))]
       : [...(user.authorizedSiteIds || [])];
+    if (dto.authorizedSiteIds !== undefined && dto.siteId && !requestedSites.includes(dto.siteId)) {
+      throw new BadRequestException('The default site must be one of the assigned sites.');
+    }
     let nextDefaultSiteId = dto.siteId || user.defaultSiteId || requestedSites[0];
 
-    if (nextRole === UserRole.CLERK && requestedSites.length === 0) {
-      throw new BadRequestException('A Warranty Clerk must be assigned to at least one site.');
-    }
-
     if (nextRole === UserRole.ADMIN) {
-      user.authorizedSiteIds = ['site_cranbourne_byd', 'site_dandenong_multi', 'site_cheltenham_mg', 'site_berwick_toyota_ford'];
+      if (dto.authorizedSiteIds !== undefined || dto.siteId) {
+        if (dto.siteId && !requestedSites.includes(dto.siteId)) requestedSites.unshift(dto.siteId);
+        await this.assertSitesAreActive(requestedSites);
+      }
+      user.authorizedSiteIds = requestedSites;
     } else if (nextRole === UserRole.TECHNICIAN) {
       let technicianSites = requestedSites;
       if (dto.authorizedSiteIds === undefined &&
@@ -464,22 +466,20 @@ export class AuthService implements OnModuleInit {
         technicianSites = [dto.siteId || user.defaultSiteId].filter(Boolean);
       }
       if (dto.siteId && !technicianSites.includes(dto.siteId)) technicianSites.unshift(dto.siteId);
-      if (!technicianSites.length) {
-        throw new BadRequestException('A Technician must be assigned to at least one site.');
-      }
       nextDefaultSiteId = technicianSites.includes(nextDefaultSiteId) ? nextDefaultSiteId : technicianSites[0];
       if (dto.authorizedSiteIds !== undefined || dto.siteId || previousRole !== nextRole) {
         await this.assertSitesAreActive(technicianSites);
       }
       user.authorizedSiteIds = technicianSites;
     } else {
-      if (nextDefaultSiteId && !requestedSites.includes(nextDefaultSiteId)) {
-        requestedSites.unshift(nextDefaultSiteId);
+      if (dto.siteId && !requestedSites.includes(dto.siteId)) {
+        throw new BadRequestException('The default site must be one of the assigned sites.');
       }
+      nextDefaultSiteId = requestedSites.includes(nextDefaultSiteId) ? nextDefaultSiteId : requestedSites[0];
       await this.assertSitesAreActive(requestedSites);
       user.authorizedSiteIds = requestedSites;
     }
-    user.defaultSiteId = nextDefaultSiteId || user.authorizedSiteIds[0] || 'site_cranbourne_byd';
+    user.defaultSiteId = nextDefaultSiteId || user.authorizedSiteIds[0] || '';
     if (dto.password) user.passwordHash = user.username ? await hashQrPassword(dto.password) : dto.password;
 
     const saved = await user.save();

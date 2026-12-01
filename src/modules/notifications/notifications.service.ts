@@ -1,3 +1,4 @@
+import { assignedSiteIds } from '../../common/site-access';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
 import { IsString, IsOptional, IsEnum } from 'class-validator';
@@ -272,9 +273,10 @@ export class NotificationsService implements OnModuleInit {
     }
   }
 
-  async getUserDeviceTokens(userId: string): Promise<string[]> {
+  async getUserDeviceTokens(userId: string, siteId?: string): Promise<string[]> {
     try {
       const user = await this.userModel.findOne({ id: userId }).lean();
+      if (siteId && (!user || user.isActive === false || (user.role !== 'ADMIN' && !assignedSiteIds(user).includes(siteId)))) return [];
       return (user?.fcmTokens || []).map((t) => t.token).filter(Boolean);
     } catch {
       return [];
@@ -620,10 +622,10 @@ export class NotificationsService implements OnModuleInit {
   }
 
   async sendCaseAcceptedPushToTechnician(
-    caseData: { id: string; roNumber: string; claimNumber: string },
+    caseData: { id: string; roNumber: string; claimNumber: string; siteId?: string },
     technicianId: string,
   ) {
-    const techTokens = await this.getUserDeviceTokens(technicianId);
+    const techTokens = await this.getUserDeviceTokens(technicianId, caseData.siteId);
     return this.sendPushNotification({
       tokens: techTokens.length > 0 ? techTokens : undefined,
 
@@ -639,11 +641,11 @@ export class NotificationsService implements OnModuleInit {
   }
 
   async sendCaseRejectedPushToTechnician(
-    caseData: { id: string; roNumber: string },
+    caseData: { id: string; roNumber: string; siteId?: string },
     flagData: { evidenceRuleKey: string; reasonCode: string; instruction: string; flaggedBy?: string },
     technicianId: string,
   ) {
-    const techTokens = await this.getUserDeviceTokens(technicianId);
+    const techTokens = await this.getUserDeviceTokens(technicianId, caseData.siteId);
     const reason = flagData.reasonCode ? flagData.reasonCode.replace(/_/g, ' ') : 'Evidence Rejected';
     return this.sendPushNotification({
       tokens: techTokens.length > 0 ? techTokens : undefined,

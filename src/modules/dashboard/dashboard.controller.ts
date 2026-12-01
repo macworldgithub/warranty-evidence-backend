@@ -1,4 +1,5 @@
-import { Controller, Get, Headers, Query, ForbiddenException } from '@nestjs/common';
+import { siteScope } from '../../common/site-access';
+import { Controller, Get, Headers, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import {
   DashboardService,
@@ -7,7 +8,6 @@ import {
   SitePerformancePaginatedDto,
 } from './dashboard.service';
 import { AuthService } from '../auth/auth.service';
-import { UserRole } from '../../common/enums';
 
 @ApiTags('Manager & Group Analytics')
 @Controller('dashboard')
@@ -19,14 +19,7 @@ export class DashboardController {
 
   private async getSiteScope(authorization?: string, userId?: string, siteId?: string): Promise<string[] | undefined> {
     const user = await this.authService.resolveUserFromAuthorization(authorization, userId);
-    const assignedSites = user.authorizedSiteIds ?? [];
-    if (siteId) {
-      if (user.role === UserRole.CLERK && !assignedSites.includes(siteId)) {
-        throw new ForbiddenException(`Access denied: You are not assigned to site '${siteId}'.`);
-      }
-      return [siteId];
-    }
-    return user.role === UserRole.CLERK ? assignedSites : undefined;
+    return siteScope(user, siteId);
   }
 
   @Get('kpis')

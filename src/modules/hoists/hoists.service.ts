@@ -173,18 +173,13 @@ export class HoistsService implements OnModuleInit {
     };
   }
 
-  async findAll(facility?: string, siteId?: string): Promise<Hoist[]> {
+  async findAll(facility?: string, siteId?: string, siteIds?: string[]): Promise<Hoist[]> {
     const filter: any = this.activeHoistFilter();
     if (facility && facility !== 'all') {
       filter.facility = facility;
     }
-    if (siteId) {
-      if (HoistsService.southlandSiteIds.includes(siteId)) {
-        filter.$and = [{ $or: [{ siteId }, { facility: 'southland' }] }];
-      } else {
-        filter.siteId = siteId;
-      }
-    }
+    if (siteIds !== undefined) filter.siteId = { $in: siteIds };
+    else if (siteId) filter.siteId = siteId;
     return this.hoistModel.find(filter).sort({ facility: 1, hoistNumber: 1, facilityName: 1 }).lean();
   }
 
@@ -196,12 +191,13 @@ export class HoistsService implements OnModuleInit {
     return hoist;
   }
 
-  async getSummary(facility?: string) {
+  async getSummary(facility?: string, siteIds?: string[]) {
     const filter: any = this.activeHoistFilter();
     if (facility && facility !== 'all') {
       filter.facility = facility;
     }
 
+    if (siteIds !== undefined) filter.siteId = { $in: siteIds };
     const hoists = await this.hoistModel.find(filter).lean();
     const today = new Date().toISOString().slice(0, 10);
 
@@ -319,8 +315,9 @@ export class HoistsService implements OnModuleInit {
     return released;
   }
 
-  async getInspections(hoistId?: string, facility?: string, shiftDate?: string, limit: number = 50): Promise<HoistInspection[]> {
+  async getInspections(hoistId?: string, facility?: string, shiftDate?: string, limit: number = 50, siteIds?: string[]): Promise<HoistInspection[]> {
     const filter: any = {};
+    if (siteIds !== undefined) filter.siteId = { $in: siteIds };
     if (hoistId) filter.hoistId = hoistId;
     if (facility && facility !== 'all') filter.facility = facility;
     if (shiftDate) filter.shiftDate = shiftDate;
@@ -329,8 +326,12 @@ export class HoistsService implements OnModuleInit {
   }
 
   async updateHoist(id: string, dto: UpdateHoistDto): Promise<Hoist> {
+    // Only editable configuration fields may be persisted; never accept siteId,
+    // assignment, identity or inspection provenance from a forged request.
+    const allowed = ['name', 'capacityKg', 'type', 'status', 'lockoutTagoutActive', 'activeFaultNotes', 'isActive'];
+    const updates = Object.fromEntries(Object.entries(dto).filter(([key]) => allowed.includes(key)));
     const updated = await this.hoistModel
-      .findOneAndUpdate({ id }, { $set: dto }, { returnDocument: 'after' })
+      .findOneAndUpdate({ id }, { $set: updates }, { returnDocument: 'after' })
       .lean();
     if (!updated) {
       throw new NotFoundException(`Hoist with id ${id} not found`);

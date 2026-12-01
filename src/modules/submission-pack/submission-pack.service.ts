@@ -1,3 +1,4 @@
+import { StorageService } from '../../common/storage/storage.service';
 import { Injectable, NotFoundException, Logger } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
 import type { Response } from 'express';
@@ -59,6 +60,7 @@ export class SubmissionPackService {
   constructor(
     private readonly warrantyCasesService: WarrantyCasesService,
     private readonly pdfSummaryService: PdfSummaryService,
+    private readonly storage: StorageService,
   ) {}
 
   /**
@@ -220,7 +222,8 @@ export class SubmissionPackService {
     // 3. Handle remote HTTP / S3 URL
     if (url.startsWith('http://') || url.startsWith('https://')) {
       try {
-        const response = await axios.get(url, {
+        const readUrl = this.storage.isManagedS3Url(url) ? await this.storage.getReadUrl(url, 60) : url;
+        const response = await axios.get(readUrl, {
           responseType: 'arraybuffer',
           timeout: 10000,
         });

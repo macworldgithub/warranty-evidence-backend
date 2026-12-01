@@ -101,7 +101,7 @@ export class AuthController {
   @Post('verify-workshop-pin')
   async verifyWorkshopPin(@Body() dto: WorkshopPinDto, @Ip() ip: string) {
     await this.limitPinAttempts(ip, () => this.authService.verifyWorkshopPin(dto.workshopPin));
-    return { verified: true };
+    return { verified: true, sites: await this.authService.registrationSites() };
   }
 
   @Post('signup')

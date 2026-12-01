@@ -36,7 +36,7 @@ export class User {
   })
   role: string;
 
-  @Prop({ required: true })
+  @Prop({ required: false, default: '' })
   defaultSiteId: string;
 
   @Prop({ type: [String], default: [] })

@@ -1,4 +1,5 @@
-import { Controller, Get, Post, Patch, Delete, Param, Body, Headers, ForbiddenException } from '@nestjs/common';
+import { assertSiteAccess, siteScope } from '../../common/site-access';
+import { Controller, Get, Post, Patch, Delete, Param, Body, Headers } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import {
   SitesService,
@@ -9,7 +10,6 @@ import {
 } from './sites.service';
 import { Site } from '../../schemas/site.schema';
 import { AuthService } from '../auth/auth.service';
-import { UserRole } from '../../common/enums';
 
 @ApiTags('Sites & Rooftops')
 @Controller('sites')
@@ -20,32 +20,30 @@ export class SitesController {
   ) {}
 
   private async assertAdmin(authorization?: string) {
-    if (authorization) {
-      const user = await this.authService.resolveUserFromAuthorization(authorization);
-      if (user.role !== UserRole.ADMIN) {
-        throw new ForbiddenException('Only Administrators are authorized to configure dealership sites and geofence radius.');
-      }
-    }
+    await this.authService.assertAdmin(authorization);
   }
 
   @Get()
   @ApiOperation({ summary: 'List all Booran dealership sites / rooftops' })
   @ApiResponse({ status: 200, type: [SiteDto] })
-  async findAll(): Promise<Site[]> {
-    return this.sitesService.findAll();
+  async findAll(@Headers('authorization') authorization?: string): Promise<Site[]> {
+    const user = await this.authService.resolveUserFromAuthorization(authorization);
+    return this.sitesService.findAll(siteScope(user));
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Get details for a specific site' })
   @ApiResponse({ status: 200, type: SiteDto })
-  async findOne(@Param('id') id: string): Promise<Site> {
+  async findOne(@Param('id') id: string, @Headers('authorization') authorization?: string): Promise<Site> {
+    assertSiteAccess(await this.authService.resolveUserFromAuthorization(authorization), id);
     return this.sitesService.findOne(id);
   }
 
   @Get(':id/brands')
   @ApiOperation({ summary: 'Get authorized brand IDs for a site (used by mobile to filter brand picker)' })
   @ApiResponse({ status: 200, schema: { example: { authorizedBrandIds: ['brand_byd'] } } })
-  async getAuthorizedBrands(@Param('id') id: string): Promise<{ authorizedBrandIds: string[] }> {
+  async getAuthorizedBrands(@Param('id') id: string, @Headers('authorization') authorization?: string): Promise<{ authorizedBrandIds: string[] }> {
+    assertSiteAccess(await this.authService.resolveUserFromAuthorization(authorization), id);
     return this.sitesService.getAuthorizedBrands(id);
   }
 

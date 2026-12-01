@@ -1,3 +1,4 @@
+import { siteScope } from '../../common/site-access';
 import { Controller, Post, Get, Put, Patch, Delete, Body, Param, Query, Headers, ForbiddenException } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse, ApiQuery } from '@nestjs/swagger';
 import {
@@ -20,11 +21,7 @@ export class TestDrivesController {
   ) {}
 
   private allowedSites(user: UserProfileDto): string[] | undefined {
-    if (user.role === UserRole.ADMIN) return undefined;
-    const assigned = (user.authorizedSiteIds || []).filter(Boolean);
-    if (assigned.length > 0) return assigned;
-    if (user.defaultSiteId) return [user.defaultSiteId];
-    return ['site_cranbourne_byd'];
+    return siteScope(user);
   }
 
   private assertSiteAccess(user: UserProfileDto, siteId: string): void {

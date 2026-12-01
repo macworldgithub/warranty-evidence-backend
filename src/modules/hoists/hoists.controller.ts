@@ -1,6 +1,7 @@
+import { assertSiteAccess, siteScope } from '../../common/site-access';
 import { AuthService } from '../auth/auth.service';
 import { AssignHoistDto, ReleaseHoistDto } from './assignment.dto';
-﻿import { Controller, Get, Post, Patch, Param, Query, Body, Headers, ForbiddenException } from '@nestjs/common';
+import { Controller, Get, Post, Patch, Param, Query, Body, Headers, ForbiddenException } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { HoistsService, SubmitInspectionDto, UpdateHoistDto } from './hoists.service';
 
@@ -14,14 +15,17 @@ export class HoistsController {
   async findAll(
     @Query('facility') facility?: string,
     @Query('siteId') siteId?: string,
+    @Headers('authorization') authorization?: string,
   ) {
-    return this.hoistsService.findAll(facility, siteId);
+    const scope = siteScope(await this.authService.resolveUserFromAuthorization(authorization), siteId);
+    return this.hoistsService.findAll(facility, undefined, scope);
   }
 
   @Get('summary')
   @ApiOperation({ summary: 'Get summary metrics of daily hoist inspection completion & faults' })
-  async getSummary(@Query('facility') facility?: string) {
-    return this.hoistsService.getSummary(facility);
+  async getSummary(@Query('facility') facility?: string, @Query('siteId') siteId?: string, @Headers('authorization') authorization?: string) {
+    const scope = siteScope(await this.authService.resolveUserFromAuthorization(authorization), siteId);
+    return this.hoistsService.getSummary(facility, scope);
   }
 
   @Get('inspections')
@@ -31,24 +35,28 @@ export class HoistsController {
     @Query('facility') facility?: string,
     @Query('shiftDate') shiftDate?: string,
     @Query('limit') limit?: number,
+    @Query('siteId') siteId?: string,
+    @Headers('authorization') authorization?: string,
   ) {
-    return this.hoistsService.getInspections(hoistId, facility, shiftDate, limit ? Number(limit) : 50);
+    const user = await this.authService.resolveUserFromAuthorization(authorization);
+    const scope = siteScope(user, siteId);
+    if (hoistId) assertSiteAccess(user, (await this.hoistsService.findOne(hoistId)).siteId);
+    return this.hoistsService.getInspections(hoistId, facility, shiftDate, limit ? Number(limit) : 50, scope);
   }
 
   @Get(':id')
   @ApiOperation({ summary: 'Get single hoist details' })
-  async findOne(@Param('id') id: string) {
-    return this.hoistsService.findOne(id);
+  async findOne(@Param('id') id: string, @Headers('authorization') authorization?: string) {
+    const user = await this.authService.resolveUserFromAuthorization(authorization);
+    const hoist = await this.hoistsService.findOne(id);
+    assertSiteAccess(user, hoist.siteId);
+    return hoist;
   }
 
   private async assignmentUser(id: string, authorization?: string) {
     const user = await this.authService.resolveUserFromAuthorization(authorization);
     const hoist = await this.hoistsService.findOne(id);
-    const sites = [user.defaultSiteId, ...(user.authorizedSiteIds || [])];
-    const sharedSouthland = hoist.facility === 'southland' && sites.some(site => HoistsService.southlandSiteIds.includes(site));
-    if (user.role !== 'ADMIN' && !sites.includes(hoist.siteId) && !sharedSouthland) {
-      throw new ForbiddenException('This hoist is outside your assigned sites.');
-    }
+    assertSiteAccess(user, hoist.siteId);
     return user;
   }
 
@@ -66,13 +74,16 @@ export class HoistsController {
 
   @Post('inspect')
   @ApiOperation({ summary: 'Submit pre-shift daily hoist inspection with 9-item checklist' })
-  async submitInspection(@Body() dto: SubmitInspectionDto) {
-    return this.hoistsService.submitInspection(dto);
+  async submitInspection(@Body() dto: SubmitInspectionDto, @Headers('authorization') authorization?: string) {
+    const user = await this.assignmentUser(dto.hoistId, authorization);
+    return this.hoistsService.submitInspection({ ...dto, inspectorId: user.id, inspectorName: user.name, inspectorRole: user.role });
   }
 
   @Patch(':id')
   @ApiOperation({ summary: 'Update hoist configuration, status, or lockout/tagout (Admin / Manager)' })
-  async updateHoist(@Param('id') id: string, @Body() dto: UpdateHoistDto) {
+  async updateHoist(@Param('id') id: string, @Body() dto: UpdateHoistDto, @Headers('authorization') authorization?: string) {
+    const user = await this.assignmentUser(id, authorization);
+    if (!['ADMIN', 'CLERK', 'SERVICE_MANAGER'].includes(user.role)) throw new ForbiddenException('This role cannot configure hoists.');
     return this.hoistsService.updateHoist(id, dto);
   }
 }

@@ -143,6 +143,17 @@ describe('AuthService session and clerk access rules', () => {
     return new AuthService(UserModel as never, {} as never, siteModel as never, {} as never);
   }
 
+  it('does not reset existing roles, activation or revoked site assignments at startup', async () => {
+    const users = { collection: { createIndex: jest.fn(), indexes: async () => [] }, updateOne: jest.fn() };
+    const service = new AuthService(users as never, {} as never, {} as never, {} as never);
+    await service.onModuleInit();
+    expect(users.updateOne).toHaveBeenCalledTimes(2);
+    for (const call of users.updateOne.mock.calls as any[]) {
+      expect(call[1].$set).toBeUndefined();
+      expect(call[1].$setOnInsert).toBeDefined();
+    }
+  });
+
   it('issues a signed session and resolves its database user', async () => {
     const service = createService();
     const login = await service.login({
@@ -227,6 +238,25 @@ describe('AuthService session and clerk access rules', () => {
     await expect(service.updateUser(account.id, { authorizedSiteIds: ['site_b'] })).resolves.toMatchObject({
       defaultSiteId: 'site_b', authorizedSiteIds: ['site_b'],
     });
+  });
+
+  it.each([UserRole.CLERK, UserRole.TECHNICIAN])('removes the former default and revokes every site for %s', async role => {
+    const account = { ...activeAdmin, role, save: async () => account };
+    const service = new AuthService({ findOne: async () => account } as never, {} as never, { countDocuments: async () => 0 } as never, {} as never);
+    await expect(service.updateUser(account.id, { authorizedSiteIds: [] })).resolves.toMatchObject({ authorizedSiteIds: [], defaultSiteId: '' });
+  });
+
+  it.each([UserRole.CLERK, UserRole.TECHNICIAN])('rejects conflicting default and assignment updates for %s', async role => {
+    const account = { ...activeAdmin, role, save: jest.fn() };
+    const service = new AuthService({ findOne: async () => account } as never, {} as never, {} as never, {} as never);
+    await expect(service.updateUser(account.id, { authorizedSiteIds: ['site_b'], siteId: 'site_a' })).rejects.toThrow('default site');
+    expect(account.save).not.toHaveBeenCalled();
+  });
+
+  it('does not re-add a clerk default after removing its site assignment', async () => {
+    const account = { ...activeAdmin, role: UserRole.CLERK, save: async () => account };
+    const service = new AuthService({ findOne: async () => account } as never, {} as never, { countDocuments: async () => 1 } as never, {} as never);
+    await expect(service.updateUser(account.id, { authorizedSiteIds: ['site_b'] })).resolves.toMatchObject({ authorizedSiteIds: ['site_b'], defaultSiteId: 'site_b' });
   });
 
   it('adds a rooftop to an existing technician without replacing the primary rooftop', async () => {

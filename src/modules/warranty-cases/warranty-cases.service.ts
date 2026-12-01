@@ -1,3 +1,4 @@
+import { assignedSiteIds } from '../../common/site-access';
 import { EvidenceContext, minimumEvidenceRules, needsCausalPart, technicianHotlineRequired } from '../brand-packs/minimum-evidence';
 import { VEHICLE_PHOTO_CATEGORIES, evidenceRuleKeysMatch } from './vehicle-photos';
 
@@ -294,7 +295,7 @@ export class WarrantyCasesService implements OnModuleInit {
     return ['admin@booran.com.au'];
   }
 
-  private async getTechnicianEmail(technicianId: string, technicianName?: string): Promise<string> {
+  private async getTechnicianEmail(technicianId: string, technicianName?: string, siteId?: string): Promise<string> {
     try {
       const techUser = await this.userModel.findOne({
         $or: [
@@ -304,6 +305,7 @@ export class WarrantyCasesService implements OnModuleInit {
         ],
       }).lean();
 
+      if (siteId && (!techUser || techUser.isActive === false || (techUser.role !== 'ADMIN' && !assignedSiteIds(techUser).includes(siteId)))) return '';
       if (techUser?.username) return '';
       if (techUser?.email) {
         return techUser.email;
@@ -311,7 +313,7 @@ export class WarrantyCasesService implements OnModuleInit {
     } catch (err: any) {
       console.error('[WarrantyCasesService] Error finding technician email:', err?.message);
     }
-    return 'technician@booran.com.au';
+    return '';
   }
 
   async onModuleInit() {
@@ -1066,6 +1068,11 @@ export class WarrantyCasesService implements OnModuleInit {
         throw new ForbiddenException('Access denied: Only technicians are authorized to raise warranty tickets. Admin accounts cannot create tickets.');
       }
 
+      const incomingMedia = [
+        ...(dto.evidenceItems || []).map(item => item.storageUrl || item.serverUrl),
+        ...(dto.voiceNotes || []).map(note => note.originalAudioUrl || note.audioStorageUrl || note.audioUri),
+      ];
+      if (user && incomingMedia.some(Boolean)) await this.sitesService.assertMediaReferences(user as any, incomingMedia);
       // Technicians and clerks may create cases only for assigned rooftops.
       if (user && (user.role === UserRole.TECHNICIAN || user.role === UserRole.CLERK)) {
         const authorized: string[] = user.authorizedSiteIds ?? [];
@@ -1074,7 +1081,7 @@ export class WarrantyCasesService implements OnModuleInit {
         if (user.role === UserRole.CLERK && allAuthorized.length === 0) {
           throw new ForbiddenException('Access denied: Assign this Warranty Clerk to an active rooftop before creating cases.');
         }
-        if (allAuthorized.length > 0 && !allAuthorized.includes(dto.siteId)) {
+        if (!allAuthorized.includes(dto.siteId)) {
           throw new ForbiddenException(
             `Access denied: You are not authorised to raise tickets for this rooftop (${dto.siteId}). ` +
             `Your assigned rooftop(s): ${allAuthorized.join(', ')}.`
@@ -1086,7 +1093,10 @@ export class WarrantyCasesService implements OnModuleInit {
     const scopedIdempotencyKey = dto.idempotencyKey && callerUserId ? `${callerUserId}:${dto.idempotencyKey}` : undefined;
     if (scopedIdempotencyKey) {
       const existing = await this.caseModel.findOne({ idempotencyKey: scopedIdempotencyKey }).lean();
-      if (existing) return existing as WarrantyCase;
+      if (existing) {
+        if (existing.siteId !== dto.siteId) throw new ForbiddenException('This retry belongs to another site.');
+        return existing as WarrantyCase;
+      }
     }
 
     const siteName = await this.resolveSiteName(dto.siteId);
@@ -1172,7 +1182,10 @@ export class WarrantyCasesService implements OnModuleInit {
     } catch (error: any) {
       if (error?.code === 11000 && scopedIdempotencyKey) {
         const existing = await this.caseModel.findOne({ idempotencyKey: scopedIdempotencyKey }).lean();
-        if (existing) return existing as WarrantyCase;
+        if (existing) {
+        if (existing.siteId !== dto.siteId) throw new ForbiddenException('This retry belongs to another site.');
+        return existing as WarrantyCase;
+      }
       }
       throw error;
     }
@@ -1372,6 +1385,10 @@ export class WarrantyCasesService implements OnModuleInit {
       throw new BadRequestException('Invalid defect photo ID.');
     }
     return evidenceId;
+  }
+
+  async assertMediaReferences(user: any, urls: (string | undefined)[]) {
+    await this.sitesService.assertMediaReferences(user, urls);
   }
 
   async addEvidence(caseId: string, dto: AddEvidenceDto): Promise<WarrantyCase> {
@@ -1641,8 +1658,9 @@ export class WarrantyCasesService implements OnModuleInit {
     warrantyCase.markModified('checklistSummary');
     const savedCase = (await warrantyCase.save()).toObject();
 
-    this.getTechnicianEmail(savedCase.technicianId, savedCase.technicianName)
+    this.getTechnicianEmail(savedCase.technicianId, savedCase.technicianName, savedCase.siteId)
       .then((techEmail) => {
+        if (!techEmail) return;
         this.notificationsService.sendCaseRejectedOrFlaggedAlert(
           {
             caseId: savedCase.id,
@@ -1662,7 +1680,7 @@ export class WarrantyCasesService implements OnModuleInit {
       .catch(() => {});
 
     this.notificationsService.sendCaseRejectedPushToTechnician(
-      { id: savedCase.id, roNumber: savedCase.roNumber },
+      { id: savedCase.id, roNumber: savedCase.roNumber, siteId: savedCase.siteId },
       {
         evidenceRuleKey: dto.evidenceRuleKey,
         reasonCode: dto.reasonCode,
@@ -1704,8 +1722,9 @@ export class WarrantyCasesService implements OnModuleInit {
 
     const savedCase = (await warrantyCase.save()).toObject();
 
-    this.getTechnicianEmail(savedCase.technicianId, savedCase.technicianName)
+    this.getTechnicianEmail(savedCase.technicianId, savedCase.technicianName, savedCase.siteId)
       .then((techEmail) => {
+        if (!techEmail) return;
         this.notificationsService.sendCaseAcceptedAlert(
           {
             caseId: savedCase.id,
@@ -1727,6 +1746,7 @@ export class WarrantyCasesService implements OnModuleInit {
         id: savedCase.id,
         roNumber: savedCase.roNumber,
         claimNumber: savedCase.claimNumber || dto.claimNumber,
+        siteId: savedCase.siteId,
       },
       savedCase.technicianId,
     ).catch((err) => console.error('[Notifications] Failed to send claim accepted push:', err?.message));

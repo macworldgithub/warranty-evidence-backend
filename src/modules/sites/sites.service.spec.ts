@@ -14,3 +14,17 @@ describe('Dandenong GWM brand authorization', () => {
     );
   });
 });
+
+
+describe('site directory preservation', () => {
+  it('seeds missing sites without deleting legacy sites or resetting assignments and brand lists', async () => {
+    const model = { collection: { indexes: async () => [] }, updateOne: jest.fn(), updateMany: jest.fn(), deleteMany: jest.fn() };
+    await new SitesService(model as never).onModuleInit();
+    expect(model.deleteMany).not.toHaveBeenCalled();
+    expect(model.updateOne.mock.calls.length).toBeGreaterThan(0);
+    for (const call of model.updateOne.mock.calls as any[]) {
+      expect(call[1].$set).toBeUndefined();
+      expect(call[1].$setOnInsert).toBeDefined();
+    }
+  });
+});

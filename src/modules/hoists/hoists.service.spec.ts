@@ -70,4 +70,11 @@ describe('numbered workshop hoists', () => {
     await expect(service.release('hoist', 'old-assignment')).rejects.toBeInstanceOf(ConflictException);
     expect(model.findOneAndUpdate).toHaveBeenCalledWith({ id: 'hoist', 'assignment.id': 'old-assignment' }, { $unset: { assignment: '' } }, { returnDocument: 'after' });
   });
+  it('does not persist forged site, assignment or identity fields when configuring a hoist', async () => {
+    const { model, service } = setup();
+    model.findOneAndUpdate.mockReturnValue({ lean: async () => ({ id: 'hoist' }) });
+    await service.updateHoist('hoist', { name: 'Updated', siteId: 'foreign', assignment: { id: 'forged' }, id: 'other' } as any);
+    expect(model.findOneAndUpdate).toHaveBeenCalledWith({ id: 'hoist' }, { $set: { name: 'Updated' } }, { returnDocument: 'after' });
+  });
+
 });

@@ -1,3 +1,4 @@
+import { assertSiteAccess, siteScope } from '../../common/site-access';
 import { technicianHotlineRequired } from '../brand-packs/minimum-evidence';
 import { EvidenceAiService } from '../evidence-ai/evidence-ai.service';
 import { Controller, Get, Post, Patch, Body, Param, Query, Headers, ForbiddenException, UseInterceptors, UploadedFile, BadRequestException } from '@nestjs/common';
@@ -29,14 +30,12 @@ export class WarrantyCasesController {
   ) {}
 
   private assertSiteAccess(user: UserProfileDto, siteId: string) {
-    if (user.role === UserRole.ADMIN) return;
-    if (user.role === UserRole.CLERK && (user.authorizedSiteIds ?? []).includes(siteId)) return;
-    throw new ForbiddenException(`Access denied: You are not assigned to site '${siteId}'.`);
+    assertSiteAccess(user, siteId);
   }
 
   private async assertCaseAccess(user: UserProfileDto, caseId: string): Promise<WarrantyCase> {
     const warrantyCase = await this.casesService.findOne(caseId, user.role, user.id, user.username ? undefined : user.name);
-    if (user.role === UserRole.CLERK) this.assertSiteAccess(user, warrantyCase.siteId);
+    this.assertSiteAccess(user, warrantyCase.siteId);
     return warrantyCase;
   }
 
@@ -87,14 +86,12 @@ export class WarrantyCasesController {
     const currentUser = await this.authService.resolveUserFromAuthorization(authHeader, xUserId);
     let activeTechId = technicianId;
     let activeTechName = technicianName;
-    let authorizedSiteIds: string[] | undefined;
+    const authorizedSiteIds = siteScope(currentUser, siteId);
 
     if (currentUser.role === UserRole.TECHNICIAN) {
       activeTechId = currentUser.id;
       activeTechName = currentUser.username ? undefined : currentUser.name;
-    } else if (currentUser.role === UserRole.CLERK) {
-      if (siteId) this.assertSiteAccess(currentUser, siteId);
-      authorizedSiteIds = siteId ? [siteId] : (currentUser.authorizedSiteIds ?? []);
+
     }
 
     return this.casesService.findAll({
@@ -130,7 +127,7 @@ export class WarrantyCasesController {
       currentUser.id,
       currentUser.username ? undefined : currentUser.name,
     );
-    if (currentUser.role === UserRole.CLERK) this.assertSiteAccess(currentUser, warrantyCase.siteId);
+    this.assertSiteAccess(currentUser, warrantyCase.siteId);
     return warrantyCase;
   }
 
@@ -144,8 +141,10 @@ export class WarrantyCasesController {
   ): Promise<WarrantyCase> {
     const currentUser = await this.authService.resolveUserFromAuthorization(authHeader, xUserId);
     this.assertCaseSubmitter(currentUser);
-    if (currentUser.role === UserRole.CLERK) this.assertSiteAccess(currentUser, dto.siteId);
-    return this.casesService.create(dto, currentUser.role, currentUser.id);
+    this.assertSiteAccess(currentUser, dto.siteId);
+    const created = await this.casesService.create(dto, currentUser.role, currentUser.id);
+    this.assertSiteAccess(currentUser, created.siteId);
+    return created;
   }
 
   @Get(':id/evidence-requirements')
@@ -160,6 +159,7 @@ export class WarrantyCasesController {
     const currentUser = await this.authService.resolveUserFromAuthorization(authorization);
     this.assertCaseSubmitter(currentUser);
     await this.assertCaseAccess(currentUser, id);
+    if (dto.siteId !== undefined) this.assertSiteAccess(currentUser, dto.siteId);
     return this.casesService.update(id, dto);
   }
 
@@ -175,6 +175,7 @@ export class WarrantyCasesController {
     const currentUser = await this.authService.resolveUserFromAuthorization(authorization);
     this.assertCaseSubmitter(currentUser);
     await this.assertCaseAccess(currentUser, id);
+    await this.casesService.assertMediaReferences(currentUser, [dto.storageUrl]);
     return this.casesService.addEvidence(id, dto);
   }
 
@@ -236,6 +237,7 @@ export class WarrantyCasesController {
     const currentUser = await this.authService.resolveUserFromAuthorization(authorization);
     this.assertCaseSubmitter(currentUser);
     await this.assertCaseAccess(currentUser, id);
+    await this.casesService.assertMediaReferences(currentUser, [dto.originalAudioUrl]);
     return this.casesService.addVoiceNote(id, dto);
   }
 

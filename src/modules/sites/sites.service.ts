@@ -1,3 +1,5 @@
+import { assertMediaAccess } from '../../common/media-access';
+import type { UserProfileDto } from '../auth/auth.service';
 import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
@@ -262,14 +264,12 @@ export class SitesService implements OnModuleInit {
       };
     });
 
-    await this.siteModel.deleteMany({
-      id: { $in: ['site_cranbourne_byd', 'site_dandenong_multi', 'site_cheltenham_mg', 'site_berwick_toyota_ford'] },
-    });
+    // Preserve legacy rooftops referenced by existing users and warranty cases.
 
     for (const site of defaultSites) {
       await this.siteModel.updateOne(
         { id: site.id },
-        { $set: site },
+        { $setOnInsert: site },
         { upsert: true },
       );
     }
@@ -285,8 +285,12 @@ export class SitesService implements OnModuleInit {
     );
   }
 
-  async findAll(): Promise<Site[]> {
-    return this.siteModel.find().lean();
+  async assertMediaReferences(user: UserProfileDto, urls: (string | undefined)[]) {
+    for (const url of urls) if (url) await assertMediaAccess(this.siteModel.db, user, url);
+  }
+
+  async findAll(siteIds?: string[]): Promise<Site[]> {
+    return this.siteModel.find(siteIds === undefined ? {} : { id: { $in: siteIds } }).lean();
   }
 
   async findOne(id: string): Promise<Site> {

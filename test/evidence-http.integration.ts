@@ -62,7 +62,7 @@ describe('evidence HTTP integration', () => {
       return { url, oemFileName: filename };
     } };
     const notifications = new Proxy({}, { get: () => async () => undefined });
-    const cases = new WarrantyCasesService(CaseModel as never, users as never, packs, storage as never, notifications as never, { findOne: async () => ({ name: 'Test Workshop' }) } as never, {} as never);
+    const cases = new WarrantyCasesService(CaseModel as never, users as never, packs, storage as never, notifications as never, { findOne: async () => ({ name: 'Test Workshop' }), assertMediaReferences: async () => undefined } as never, {} as never);
     cases.onModuleInit = async () => undefined;
     const auth = { resolveUserFromAuthorization: async (header?: string) => {
       const user = profiles[(header || '').replace(/^Bearer /, '') as keyof typeof profiles];
@@ -177,7 +177,11 @@ describe('evidence HTTP integration', () => {
   it('metadata edits preserve case ownership and evidence provider records', async () => {
     const created = await create();
     await upload(created.id, { ruleKey: 'technical_hotline_pdf', name: 'Hotline', mediaType: 'document' }, 'clerk');
-    const response = await api().patch(`/api/v1/warranty-cases/${created.id}`).auth('clerk', { type: 'bearer' }).send({ technicianId: 'other', siteId: 'other-site', brandId: 'brand_chery', powertrain: 'EV', uploadedByRole: 'TECHNICIAN' }).expect(200);
+    await api().patch(`/api/v1/warranty-cases/${created.id}`).auth('clerk', { type: 'bearer' }).send({ siteId: 'other-site', powertrain: 'EV' }).expect(403);
+    const unchanged = await api().get(`/api/v1/warranty-cases/${created.id}`).auth('clerk', { type: 'bearer' }).expect(200);
+    expect(unchanged.body.siteId).toBe('test-site');
+    expect(unchanged.body.powertrain).toBe(created.powertrain);
+    const response = await api().patch(`/api/v1/warranty-cases/${created.id}`).auth('clerk', { type: 'bearer' }).send({ technicianId: 'other', siteId: 'test-site', brandId: 'brand_chery', powertrain: 'EV', uploadedByRole: 'TECHNICIAN' }).expect(200);
     expect(response.body).toMatchObject({ technicianId: 'tech', siteId: 'test-site', brandId: 'brand_kia', powertrain: 'EV' });
     expect(response.body.evidenceItems.find((item: any) => item.ruleKey === 'technical_hotline_pdf').uploadedByRole).toBe('CLERK');
     expect((await requirements(created.id)).missingRules.map((rule: any) => rule.ruleKey)).toContain('technical_hotline_pdf');
