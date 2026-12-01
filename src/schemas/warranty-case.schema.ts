@@ -226,6 +226,20 @@ export class WarrantyCase {
   @Prop()
   clerkNotes?: string;
 
+  @Prop({
+    type: {
+      concern: { type: String },
+      cause: { type: String },
+      correction: { type: String },
+    },
+    _id: false,
+  })
+  technicianNotes?: {
+    concern?: string;
+    cause?: string;
+    correction?: string;
+  };
+
   @Prop()
   submittedAt?: string;
 }

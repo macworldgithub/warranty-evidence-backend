@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import PDFDocument from 'pdfkit';
+const PDFDocument = require('pdfkit');
 
 @Injectable()
 export class PdfSummaryService {
@@ -197,11 +197,27 @@ export class PdfSummaryService {
 
         const voiceNotes = caseData.voiceNotes || [];
         const hasVoiceNotes = voiceNotes.length > 0;
-        const noteBoxH = 46;
+        const threeCs = caseData.technicianNotes;
+        const hasThreeCs = Boolean(threeCs?.concern || threeCs?.cause || threeCs?.correction);
+        const noteBoxH = hasThreeCs ? 58 : 46;
 
         doc.roundedRect(leftMargin, y, pageWidth, noteBoxH, 4).fillAndStroke('#f8fafc', '#cbd5e1');
 
-        if (hasVoiceNotes) {
+        if (hasThreeCs) {
+          const summary = [
+            threeCs.concern ? `Concern: ${threeCs.concern}` : '',
+            threeCs.cause ? `Cause: ${threeCs.cause}` : '',
+            threeCs.correction ? `Correction: ${threeCs.correction}` : '',
+          ].filter(Boolean).join('  |  ');
+          doc.fillColor('#0f172a').fontSize(7.5).font('Helvetica-Bold')
+            .text('THREE C\'S (CONCERN / CAUSE / CORRECTION):', col1, y + 6);
+          doc.fillColor('#0f172a').fontSize(7.5).font('Helvetica')
+            .text(summary, col1, y + 17, { width: pageWidth - 28, height: 22, ellipsis: true });
+          if (hasVoiceNotes) {
+            doc.fillColor('#0284c7').fontSize(7).font('Helvetica-Oblique')
+              .text(`Voice Note: "${voiceNotes[0].transcript || ''}"`, col1, y + 41, { width: pageWidth - 28, height: 12, ellipsis: true });
+          }
+        } else if (hasVoiceNotes) {
           const vn = voiceNotes[0];
           doc.fillColor('#0284c7').fontSize(7.5).font('Helvetica-Bold')
             .text(`Recorded by: ${vn.recordedBy || caseData.technicianName}  ·  Duration: ${vn.durationSeconds || 18}s  ·  ${new Date(vn.recordedAt || Date.now()).toLocaleDateString('en-AU')}`, col1, y + 6);

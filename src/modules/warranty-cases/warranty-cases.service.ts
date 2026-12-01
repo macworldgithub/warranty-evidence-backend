@@ -8,7 +8,8 @@ import { Model } from 'mongoose';
 import * as path from 'path';
 import { randomUUID } from 'node:crypto';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsString, IsNumber, IsBoolean, IsEnum, IsOptional } from 'class-validator';
+import { IsString, IsNumber, IsBoolean, IsEnum, IsOptional, ValidateNested } from 'class-validator';
+import { Type } from 'class-transformer';
 import { CaseStatus, FaultCategory, FlagReasonCode, MediaType, PowertrainType, RepairStage, UserRole } from '../../common/enums';
 import { BrandPacksService } from '../brand-packs/brand-packs.service';
 import { StorageService } from '../../common/storage/storage.service';
@@ -21,6 +22,23 @@ import { PaginatedResponse } from '../../common/dto/pagination.dto';
 
 const allowsMultipleEvidencePhotos = (ruleKey: string) =>
   ruleKey === 'fault_closeup' || ruleKey === 'fault_location';
+
+export class TechnicianNotesDto {
+  @ApiPropertyOptional({ example: 'Customer reports knocking noise from front suspension over bumps.' })
+  @IsOptional()
+  @IsString()
+  concern?: string;
+
+  @ApiPropertyOptional({ example: 'Worn front lower control arm bush.' })
+  @IsOptional()
+  @IsString()
+  cause?: string;
+
+  @ApiPropertyOptional({ example: 'Replaced front lower control arm and performed wheel alignment.' })
+  @IsOptional()
+  @IsString()
+  correction?: string;
+}
 
 export class CreateWarrantyCaseDto {
   @ApiPropertyOptional({ enum: ['CLAIM', 'PWA'] })
@@ -128,6 +146,12 @@ export class CreateWarrantyCaseDto {
   @ApiPropertyOptional()
   @IsOptional()
   voiceNotes?: any[];
+
+  @ApiPropertyOptional({ type: TechnicianNotesDto })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => TechnicianNotesDto)
+  technicianNotes?: TechnicianNotesDto;
 }
 
 export class AddEvidenceDto {
@@ -1139,6 +1163,11 @@ export class WarrantyCasesService implements OnModuleInit {
       submissionType: dto.submissionType || 'CLAIM',
       concernType: dto.concernType,
       causalPartNumber: dto.causalPartNumber?.trim(),
+      technicianNotes: dto.technicianNotes ? {
+        concern: dto.technicianNotes.concern?.trim() || undefined,
+        cause: dto.technicianNotes.cause?.trim() || undefined,
+        correction: dto.technicianNotes.correction?.trim() || undefined,
+      } : undefined,
       evidenceItems: (dto.evidenceItems && Array.isArray(dto.evidenceItems))
         ? dto.evidenceItems.map((ev, idx) => ({
             id: ev.id || `ev_${Date.now()}_${idx}`,
@@ -1199,6 +1228,14 @@ export class WarrantyCasesService implements OnModuleInit {
     // Preserve identity, ownership, rooftop, evidence provenance and review state.
     const fields = ['submissionType', 'concernType', 'causalPartNumber', 'concernTitle', 'faultCategory', 'partReplaced', 'noiseFault', 'diagnosticsAvailable', 'repairStage', 'powertrain', 'odometer', 'vin', 'make', 'model', 'year'] as const;
     for (const key of fields) if (dto[key] !== undefined) warrantyCase.set(key, key === 'causalPartNumber' ? dto[key]?.toString().trim() : dto[key]);
+    if (dto.technicianNotes !== undefined) {
+      warrantyCase.set('technicianNotes', {
+        concern: dto.technicianNotes?.concern?.trim() || undefined,
+        cause: dto.technicianNotes?.cause?.trim() || undefined,
+        correction: dto.technicianNotes?.correction?.trim() || undefined,
+      });
+      warrantyCase.markModified('technicianNotes');
+    }
     if (dto.concernType) warrantyCase.noiseFault = dto.concernType !== 'VISUAL';
     const checklist = await this.submissionChecklist(warrantyCase);
     Object.assign(warrantyCase.checklistSummary, { totalMandatory: checklist.totalMandatory, completedMandatory: checklist.completedMandatory, isReadyForSubmission: checklist.missingRules.length === 0 });

@@ -8,7 +8,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { memoryStorage } from 'multer';
 import { createHash } from 'node:crypto';
 import { StorageService } from '../../common/storage/storage.service';
-import { missingVehiclePhotos, VEHICLE_PHOTO_CATEGORIES } from '../warranty-cases/vehicle-photos';
+import { missingVehicleInspectionPhotos, VEHICLE_INSPECTION_PHOTO_CATEGORIES, VEHICLE_PHOTO_CATEGORIES } from '../warranty-cases/vehicle-photos';
 import { REGISTRATION_STATES } from '../vehicle/rego.dto';
 
 interface InspectionInput { id: string; vin: string; siteId: string; inspection: any }
@@ -96,7 +96,8 @@ export class VehicleInspectionsController implements OnModuleInit {
     if (!extension || !/^[a-zA-Z0-9_-]{1,100}$/.test(input.id || '') ||
       !/^[a-zA-Z0-9_-]{1,100}$/.test(input.photoId || '') ||
       !this.hasVehicleIdentifier(input.vin, input.rego, input.roNumber) ||
-      !VEHICLE_PHOTO_CATEGORIES.some(category => category.ruleKey === input.ruleKey)) {
+      !(VEHICLE_INSPECTION_PHOTO_CATEGORIES.some(category => category.ruleKey === input.ruleKey) ||
+        VEHICLE_PHOTO_CATEGORIES.some(category => category.ruleKey === input.ruleKey))) {
       throw new BadRequestException('Select a JPEG, PNG or WebP inspection photo.');
     }
     const scope = createHash('sha256').update(JSON.stringify([user.id, input.siteId, input.vin, input.id])).digest('hex');
@@ -131,7 +132,7 @@ export class VehicleInspectionsController implements OnModuleInit {
     for (const item of evidenceItems) if (item.storageUrl) await assertMediaAccess(this.connection, user, item.storageUrl);
     if (input.status === 'COMPLETE' && evidenceItems.some((item: any) => !item.storageUrl)) throw new BadRequestException('Finish uploading inspection evidence before completing.');
     if (input.captureMode === 'quick' && input.status === 'COMPLETE') {
-      const missing = missingVehiclePhotos(evidenceItems, true);
+      const missing = missingVehicleInspectionPhotos(evidenceItems, true);
       if (missing.length) throw new BadRequestException('Missing photos: ' + missing.map(photo => photo.name).join(', '));
     }
     const now = new Date().toISOString();

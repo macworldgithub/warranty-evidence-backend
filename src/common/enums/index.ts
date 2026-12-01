@@ -35,6 +35,16 @@ export enum FaultCategory {
   CHARGING_SYSTEM = 'Charging system faults',
   POWERTRAIN_CHASSIS_BODY = 'Powertrain, chassis or body component faults',
   GENERAL_OTHER = 'General / other (Tier 1 only)',
+  ENGINE_PERFORMANCE = 'Engine / Performance',
+  LEAKS_FLUIDS_EXHAUST = 'Leaks / Fluids / Exhaust',
+  TRANSMISSION_DRIVELINE_4WD = 'Transmission / Driveline / 4WD',
+  BRAKES = 'Brakes',
+  STEERING_SUSPENSION_WHEELS_TYRES = 'Steering / Suspension / Wheels & Tyres',
+  BODY_EXTERIOR_INTERIOR = 'Body / Exterior / Interior',
+  ELECTRICAL_BATTERY_CHARGING = 'Electrical / Battery / Charging',
+  AC_HEATING_VENTILATION = 'A/C / Heating / Ventilation',
+  SAFETY_SECURITY_LIGHTING = 'Safety / Security / Lighting',
+  ACCESSORIES_CONTROLS_OTHER = 'Accessories / Controls / Other',
 }
 
 export enum MediaType {

@@ -10,6 +10,22 @@ import { BrandPack, BrandPackDocument } from '../../schemas/brand-pack.schema';
 import { minimumEvidenceRules } from './minimum-evidence';
 import { CHERY_EVIDENCE_RULES } from './chery-evidence-rules';
 
+export const GWM_EVIDENCE_RULES: BrandPack['rules'] = [
+  { id: 'rule_gwm_front', ruleKey: 'front_vehicle_photo', name: 'Front', description: 'Full front of the vehicle, including the number plate.', mediaType: 'image', tier: 1, isMandatory: true, namingConvention: '[DealerRONumber]Front.jpg', guidanceText: 'Capture complete front of vehicle with registration plate visible.' },
+  { id: 'rule_gwm_engine', ruleKey: 'engine_bay_photo', name: 'Engine', description: 'Open engine bay or front motor compartment.', mediaType: 'image', tier: 1, isMandatory: true, namingConvention: '[DealerRONumber]Engine.jpg', guidanceText: 'Capture full engine bay clearly.' },
+  { id: 'rule_gwm_left', ruleKey: 'passenger_side_photo', name: 'Left Side', description: 'Full left side of the vehicle.', mediaType: 'image', tier: 1, isMandatory: true, namingConvention: '[DealerRONumber]LeftSide.jpg', guidanceText: 'Capture full left side profile.' },
+  { id: 'rule_gwm_rear', ruleKey: 'rear_vehicle_photo', name: 'Rear', description: 'Full rear of the vehicle, including the number plate.', mediaType: 'image', tier: 1, isMandatory: true, namingConvention: '[DealerRONumber]Rear.jpg', guidanceText: 'Capture complete rear of vehicle with registration plate visible.' },
+  { id: 'rule_gwm_right', ruleKey: 'driver_side_photo', name: 'Right Side', description: 'Full right side of the vehicle.', mediaType: 'image', tier: 1, isMandatory: true, namingConvention: '[DealerRONumber]RightSide.jpg', guidanceText: 'Capture full right side profile.' },
+  { id: 'rule_gwm_vin', ruleKey: 'vin_photo', name: 'VIN Plate', description: 'VIN plate with all 17 characters clearly readable.', mediaType: 'image', tier: 1, isMandatory: true, namingConvention: '[DealerRONumber]VINPlate.jpg', guidanceText: 'Plate or windscreen VIN clearly readable.' },
+  { id: 'rule_gwm_odo', ruleKey: 'odometer_photo', name: 'Odometer & Cluster', description: 'Instrument cluster showing odometer and warning lights.', mediaType: 'image', tier: 1, isMandatory: true, namingConvention: '[DealerRONumber]OdometerCluster.jpg', guidanceText: 'Cluster powered on with odometer clearly readable.' },
+  { id: 'rule_gwm_mods', ruleKey: 'modifications_photo', name: 'Modifications', description: 'Any aftermarket modifications, if fitted (optional).', mediaType: 'image', tier: 1, isMandatory: false, namingConvention: '[DealerRONumber]Modifications.jpg', guidanceText: 'Optional: photograph any vehicle modifications.' },
+  { id: 'rule_gwm_fault_close', ruleKey: 'fault_closeup', name: 'Fault Close-up', description: 'Macro close-up showing the defect.', mediaType: 'image', tier: 1, isMandatory: true, namingConvention: '[DealerRONumber]FaultClose.jpg', guidanceText: 'Fill frame with the fault or leak.' },
+  { id: 'rule_gwm_fault_loc', ruleKey: 'fault_location', name: 'Fault Location / Orientation', description: 'Wider shot showing where the defect sits on the vehicle.', mediaType: 'image', tier: 1, isMandatory: true, namingConvention: '[DealerRONumber]FaultLocation.jpg', guidanceText: 'Show surrounding assembly context.' },
+  { id: 'rule_gwm_old_part', ruleKey: 'old_part_serial', name: 'Old Part Serial & Barcode', description: 'Stamped serial or barcode on defective removed part.', mediaType: 'image', tier: 2, isMandatory: true, namingConvention: '[DealerRONumber]OldPartSerial.jpg', guidanceText: 'Capture serial/barcode on removed part.' },
+  { id: 'rule_gwm_new_part', ruleKey: 'new_part_serial', name: 'New Part Serial & Packaging', description: 'Barcode of replacement OEM part before installation.', mediaType: 'image', tier: 2, isMandatory: true, namingConvention: '[DealerRONumber]NewPartSerial.jpg', guidanceText: 'Capture serial/barcode on replacement part.' },
+  { id: 'rule_gwm_dtc', ruleKey: 'diagnostic_evidence', name: 'Diagnostic / DTC Screenshot', description: 'Diagnostic scan tool showing active DTCs and freeze-frame data.', mediaType: 'image', tier: 1, isMandatory: true, namingConvention: '[DealerRONumber]DTC.jpg', guidanceText: 'Capture active DTC screen or calibration result.' },
+];
+
 export class CreateBrandPackDto {
   @IsString()
   brandId: string;
@@ -429,9 +445,12 @@ export class BrandPacksService implements OnModuleInit {
 
   async evaluateRules(dto: EvaluateRulesDto): Promise<EvaluatedRulesResponseDto> {
     const pack = await this.findActiveByBrand(dto.brandId);
+    const baseRules = dto.brandId === 'brand_gwm' && pack.id === 'brandpack_common_v1'
+      ? GWM_EVIDENCE_RULES
+      : pack.rules;
 
     const resolved: any[] = [];
-    for (const rule of pack.rules) {
+    for (const rule of baseRules) {
       // Check tier 1 base rules
       if (['vin_photo', 'odometer_photo', 'front_vehicle_photo', 'fault_closeup', 'fault_location'].includes(rule.ruleKey)) {
         resolved.push(rule);
