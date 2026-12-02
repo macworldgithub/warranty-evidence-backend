@@ -168,7 +168,7 @@ export class InboundInspectionSubdocument {
   @Prop({ default: 0 })
   totalChargesDue?: number;
 
-  @Prop({ default: 500 })
+  @Prop({ default: 0 })
   securityDepositHeld?: number;
 
   @Prop({ default: 0 })
@@ -260,10 +260,10 @@ export class LoanAgreement {
   @Prop({ default: 2500 })
   basicInsuranceExcess: number; // default $2,500
 
-  @Prop({ default: 500 })
-  securityDepositHeld?: number; // default $500 pre-auth deposit
+  @Prop({ default: 0 })
+  securityDepositHeld?: number; // loaners are issued without a deposit by default
 
-  @Prop({ default: 'CREDIT_CARD_PREAUTH' })
+  @Prop({ default: 'NONE' })
   depositPaymentMethod?: string;
 
   @Prop({ type: OutboundInspectionSchema, required: true })

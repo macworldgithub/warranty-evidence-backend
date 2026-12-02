@@ -333,8 +333,9 @@ export class LoanAgreementsService implements OnModuleInit {
       dailyKmCap: dto.dailyKmCap || 50,
       excessKmRate: dto.excessKmRate || 0.50,
       basicInsuranceExcess: dto.basicInsuranceExcess || 2500,
-      securityDepositHeld: dto.securityDepositHeld ?? 500,
-      depositPaymentMethod: dto.depositPaymentMethod || 'CARD_PREAUTH',
+      // Loaners are issued without a security deposit unless a client explicitly sends one.
+      securityDepositHeld: dto.securityDepositHeld ?? 0,
+      depositPaymentMethod: dto.depositPaymentMethod || 'NONE',
       outbound: {
         ...dto.outbound,
         issuedAt: new Date().toISOString(),
@@ -443,7 +444,7 @@ export class LoanAgreementsService implements OnModuleInit {
 
     const depositHeld = dto.securityDepositHeld !== undefined
       ? Number(dto.securityDepositHeld)
-      : Number((agreement as any).securityDepositHeld ?? 500);
+      : Number((agreement as any).securityDepositHeld ?? 0);
 
     const netAmountDue = Math.max(0, Number((totalChargesDue - depositHeld).toFixed(2)));
     const depositRefundAmount = Math.max(0, Number((depositHeld - totalChargesDue).toFixed(2)));
