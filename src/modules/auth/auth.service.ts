@@ -4,6 +4,7 @@ import { Model } from 'mongoose';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { IsString, IsEmail, IsEnum, IsOptional, IsArray, ArrayUnique, ArrayMinSize, ArrayMaxSize } from 'class-validator';
 import { UserRole } from '../../common/enums';
+import { assignedSiteIds } from '../../common/site-access';
 import { User, UserDocument } from '../../schemas/user.schema';
 import { Otp, OtpDocument } from '../../schemas/otp.schema';
 import { Site, SiteDocument } from '../../schemas/site.schema';
@@ -447,7 +448,7 @@ export class AuthService implements OnModuleInit {
     const nextRole = user.role as UserRole;
     const requestedSites = dto.authorizedSiteIds
       ? [...new Set(dto.authorizedSiteIds.filter(Boolean))]
-      : [...(user.authorizedSiteIds || [])];
+      : assignedSiteIds(user);
     if (dto.authorizedSiteIds !== undefined && dto.siteId && !requestedSites.includes(dto.siteId)) {
       throw new BadRequestException('The default site must be one of the assigned sites.');
     }
@@ -462,8 +463,8 @@ export class AuthService implements OnModuleInit {
     } else if (nextRole === UserRole.TECHNICIAN) {
       let technicianSites = requestedSites;
       if (dto.authorizedSiteIds === undefined &&
-        (!requestedSites.length || previousRole !== nextRole || (dto.siteId && !requestedSites.includes(dto.siteId)))) {
-        technicianSites = [dto.siteId || user.defaultSiteId].filter(Boolean);
+        dto.siteId && (previousRole !== nextRole || !requestedSites.includes(dto.siteId))) {
+        technicianSites = [dto.siteId];
       }
       if (dto.siteId && !technicianSites.includes(dto.siteId)) technicianSites.unshift(dto.siteId);
       nextDefaultSiteId = technicianSites.includes(nextDefaultSiteId) ? nextDefaultSiteId : technicianSites[0];
@@ -522,14 +523,15 @@ export class AuthService implements OnModuleInit {
       throw new UnauthorizedException('Your account has been deactivated. Please contact your administrator.');
     }
 
+    const assigned = assignedSiteIds(userByEmail);
     const profile: UserProfileDto = {
       id: userByEmail.id,
       name: userByEmail.name,
       email: userByEmail.email,
       username: userByEmail.username,
       role: userByEmail.role as UserRole,
-      defaultSiteId: userByEmail.defaultSiteId || 'site_cranbourne_byd',
-      authorizedSiteIds: userByEmail.authorizedSiteIds || ['site_cranbourne_byd'],
+      defaultSiteId: assigned.includes(userByEmail.defaultSiteId) ? userByEmail.defaultSiteId : assigned[0] || '',
+      authorizedSiteIds: assigned,
     };
 
     return {
@@ -826,14 +828,15 @@ export class AuthService implements OnModuleInit {
     if (sessionVersion !== undefined && sessionVersion !== (user.sessionVersion ?? 0)) {
       throw new UnauthorizedException('Your password has changed. Please sign in again.');
     }
+    const assigned = assignedSiteIds(user);
     return {
       id: user.id,
       name: user.name,
       email: user.email,
       username: user.username,
       role: user.role as UserRole,
-      defaultSiteId: user.defaultSiteId,
-      authorizedSiteIds: user.authorizedSiteIds,
+      defaultSiteId: assigned.includes(user.defaultSiteId) ? user.defaultSiteId : assigned[0] || '',
+      authorizedSiteIds: assigned,
     };
   }
 

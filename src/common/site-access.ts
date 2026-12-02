@@ -6,7 +6,7 @@ type SiteUser = { role: string; authorizedSiteIds?: string[]; defaultSiteId?: st
 // fallback for legacy accounts, never an additional permission after revocation.
 export function assignedSiteIds(user: SiteUser): string[] {
   const assigned = Array.isArray(user.authorizedSiteIds) ? user.authorizedSiteIds.filter(id => typeof id === 'string' && !!id) : [];
-  return [...new Set(assigned.length ? assigned : user.defaultSiteId ? [user.defaultSiteId] : [])];
+  return [...new Set(Array.isArray(user.authorizedSiteIds) ? assigned : user.defaultSiteId ? [user.defaultSiteId] : [])];
 }
 
 export function assertSiteAccess(user: SiteUser, siteId: string): void {

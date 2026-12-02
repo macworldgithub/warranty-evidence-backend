@@ -65,7 +65,7 @@ describe('site authorization over HTTP with signed sessions', () => {
       id: role, name: role, email: `${role}@example.test`, username: role.toLowerCase(),
       role, authorizedSiteIds: [siteA], defaultSiteId: siteA, isActive: true, passwordHash: 'test-password',
     }));
-    users.push({ ...users[0], id: 'NONE', email: 'none@example.test', username: 'none', authorizedSiteIds: [], defaultSiteId: '' });
+    users.push({ ...users[0], id: 'NONE', email: 'none@example.test', username: 'none', authorizedSiteIds: [], defaultSiteId: siteA });
     const userModel = model(users);
     const siteModel = model([{ id: siteA, name: 'Site A', isActive: true }, { id: siteB, name: 'Site B', isActive: true }]);
     auth = new AuthService(userModel as never, {} as never, siteModel as never, {} as never);
@@ -152,6 +152,7 @@ describe('site authorization over HTTP with signed sessions', () => {
     user.authorizedSiteIds = [siteA];
   });
   it('denies all sites to unassigned users and requires authentication', async () => {
+    expect((await get('/sites', 'NONE').expect(200)).body).toEqual([]);
     for (const url of ['/sites', '/hoists', '/hoists/summary', '/hoists/inspections', '/warranty-cases', '/dashboard/kpis']) await request(app.getHttpServer()).get(url).set('x-user-role', 'ADMIN').expect(401);
     expect((await get('/hoists', 'NONE').expect(200)).body).toEqual([]);
     expect((await get('/warranty-cases', 'NONE').expect(200)).body.data).toEqual([]);
@@ -176,9 +177,10 @@ describe('site assignment compatibility', () => {
     );
     await expect(service.create({ siteId: 'a', idempotencyKey: 'previous' } as any, 'TECHNICIAN', 'tech')).rejects.toThrow('another site');
   });
-  it('uses a legacy default only when no nonempty assignment list exists', () => {
+  it('uses a legacy default only when the assignment list is absent', () => {
     expect(assignedSiteIds({ role: 'TECHNICIAN', defaultSiteId: 'legacy' })).toEqual(['legacy']);
     expect(assignedSiteIds({ role: 'CLERK', defaultSiteId: 'old', authorizedSiteIds: ['new', 'new'] })).toEqual(['new']);
+    expect(assignedSiteIds({ role: 'TECHNICIAN', defaultSiteId: 'old', authorizedSiteIds: [] })).toEqual([]);
     expect(() => assertSiteAccess({ role: 'CLERK', authorizedSiteIds: [] }, 'foreign')).toThrow();
     expect(siteScope({ role: 'ADMIN' })).toBeUndefined();
     expect(siteScope({ role: 'service', authorizedSiteIds: ['a'] })).toEqual(['a']);

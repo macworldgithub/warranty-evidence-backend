@@ -39,7 +39,7 @@ export class User {
   @Prop({ required: false, default: '' })
   defaultSiteId: string;
 
-  @Prop({ type: [String], default: [] })
+  @Prop({ type: [String], default: undefined })
   authorizedSiteIds: string[];
 
   @Prop({ default: true })

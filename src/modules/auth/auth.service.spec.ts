@@ -244,6 +244,11 @@ describe('AuthService session and clerk access rules', () => {
     const account = { ...activeAdmin, role, save: async () => account };
     const service = new AuthService({ findOne: async () => account } as never, {} as never, { countDocuments: async () => 0 } as never, {} as never);
     await expect(service.updateUser(account.id, { authorizedSiteIds: [] })).resolves.toMatchObject({ authorizedSiteIds: [], defaultSiteId: '' });
+    account.defaultSiteId = 'site_a'; // Older records can still carry a stale default after revocation.
+    await expect(service.updateUser(account.id, { name: 'Updated Name' })).resolves.toMatchObject({
+      authorizedSiteIds: [],
+      defaultSiteId: '',
+    });
   });
 
   it.each([UserRole.CLERK, UserRole.TECHNICIAN])('rejects conflicting default and assignment updates for %s', async role => {
