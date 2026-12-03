@@ -21,10 +21,10 @@ describe('attachment site authorization', () => {
     throw new UnauthorizedException();
   } }, { assertMediaReferences: async (profile, urls) => { for (const url of urls) await assertMediaAccess(db, profile, url); } }), (_req, res) => { res.send('private bytes'); });
 
-  it.each(['/uploads/case-a/photo.jpg', '/uploads/thumbs/case-a/photo.jpg', '/uploads/inspection_a/photo.jpg', '/uploads/lagr_a/out-front-1234abcd.jpg', '/uploads/thumbs/lagr_a/out-front-1234abcd.jpg', '/uploads/warranty-bulletins/published.pdf'])('permits assigned site media: %s', async url => {
+  it.each(['/uploads/case-a/photo.jpg', '/uploads/thumbs/case-a/photo.jpg', '/uploads/inspection_a/photo.jpg', '/uploads/loan-agreements/lagr_a/out-front-1234abcd.jpg', '/uploads/thumbs/loan-agreements/lagr_a/out-front-1234abcd.jpg', '/uploads/warranty-bulletins/published.pdf'])('permits assigned site media: %s', async url => {
     await request(app).get(url).set('Authorization', 'Bearer staff').expect(200).expect('Cache-Control', 'private, no-store');
   });
-  it.each(['/uploads/case-b/photo.jpg', '/uploads/thumbs/case-b/photo.jpg', '/uploads/inspection_b/photo.jpg', '/uploads/lagr_b/out-front-1234abcd.jpg', '/uploads/thumbs/lagr_b/out-front-1234abcd.jpg', '/uploads/unknown/photo.jpg', '/uploads/warranty-bulletins/draft.pdf'])('denies foreign and unowned media: %s', async url => {
+  it.each(['/uploads/case-b/photo.jpg', '/uploads/thumbs/case-b/photo.jpg', '/uploads/inspection_b/photo.jpg', '/uploads/loan-agreements/lagr_b/out-front-1234abcd.jpg', '/uploads/thumbs/loan-agreements/lagr_b/out-front-1234abcd.jpg', '/uploads/unknown/photo.jpg', '/uploads/loan-agreements/photo.jpg', '/uploads/loan-agreements/missing/photo.jpg', '/uploads/lagr_a/out-front-1234abcd.jpg', '/uploads/warranty-bulletins/draft.pdf'])('denies foreign and unowned media: %s', async url => {
     await request(app).get(url + '?siteId=site-a').set('Authorization', 'Bearer staff').set('x-user-role', 'ADMIN').expect(403);
   });
   it('supports authenticated image/video links, checks their live permissions, and rejects anonymous links', async () => {

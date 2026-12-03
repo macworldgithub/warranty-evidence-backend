@@ -94,7 +94,7 @@ describe('Warranty Clerk loan handover', () => {
       outbound: { odometerOut: 0, fuelLevelOutPercent: 0, issuedByStaffId: 'clerk', issuedByStaffName: 'Warranty Clerk' } });
     const urls = Object.values(agreement.outbound.photos) as string[];
     expect(urls).toHaveLength(5);
-    for (const url of urls) expect(url).toMatch(new RegExp(`^/uploads/${agreement.id}/out-[A-Za-z]+-[0-9a-f]{8}\.jpg$`));
+    for (const url of urls) expect(url).toMatch(new RegExp(`^/uploads/loan-agreements/${agreement.id}/out-[A-Za-z]+-[0-9a-f]{8}\.jpg$`));
     expect(JSON.stringify(agreement)).not.toContain('base64');
   });
 

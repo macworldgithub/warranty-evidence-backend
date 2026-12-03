@@ -40,8 +40,8 @@ export async function assertMediaAccess(db: Connection, user: MediaUser, url: st
   if (pathname.split('/').some(part => part === '..' || part === '.') || pathname.includes('\\')) throw new ForbiddenException('Invalid attachment path.');
   const path = new URL(pathname, 'https://local.test').pathname;
   const pieces = path.split('/').filter(Boolean);
-  let folder = pieces[1];
-  if (pieces[0] === 'uploads' && folder === 'thumbs') folder = pieces[2];
+  const rest = pieces.slice(pieces[0] === 'uploads' && pieces[1] === 'thumbs' ? 2 : 1);
+  let folder = rest[0];
   if (!folder) throw new ForbiddenException('Invalid attachment path.');
   if (user.role === 'ADMIN') return;
   if (folder === 'warranty-bulletins') {
@@ -51,9 +51,13 @@ export async function assertMediaAccess(db: Connection, user: MediaUser, url: st
   }
   const warrantyCase = await db.collection('warranty_cases').findOne({ id: folder });
   if (warrantyCase) { assertSiteAccess(user, warrantyCase.siteId); return; }
-  // Loan photos and signatures are stored in a folder named after the agreement.
-  const loan = await db.collection('loan_agreements').findOne({ id: folder }, { projection: { siteId: 1 } });
-  if (loan) { assertSiteAccess(user, loan.siteId); return; }
+  // Loan photos and signatures live in loan-agreements/<agreement id>/.
+  if (folder === 'loan-agreements') {
+    const loan = rest[1] ? await db.collection('loan_agreements').findOne({ id: rest[1] }, { projection: { siteId: 1 } }) : null;
+    if (!loan) throw new ForbiddenException('This attachment has no authorized site.');
+    assertSiteAccess(user, loan.siteId);
+    return;
+  }
   const uploaded = await db.collection('inspection_media_access').findOne({ folder });
   if (uploaded) { assertSiteAccess(user, uploaded.siteId); return; }
   // Existing inspection uploads predate the folder ownership registry.

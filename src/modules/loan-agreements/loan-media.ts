@@ -3,6 +3,7 @@ import { randomBytes } from 'crypto';
 import { StorageService } from '../../common/storage/storage.service';
 import { isInlineImage, parseImageDataUrl } from '../../common/storage/image-data-url';
 
+export const LOAN_MEDIA_ROOT = 'loan-agreements';
 const PHOTO_SLOTS = ['front', 'rear', 'driverSide', 'passengerSide', 'odometerDash'] as const;
 
 /**
@@ -14,9 +15,9 @@ const PHOTO_SLOTS = ['front', 'rear', 'driverSide', 'passengerSide', 'odometerDa
 export class LoanMedia {
   constructor(private readonly storage: StorageService) {}
 
-  /** Storage folder for an agreement: its id, so media access can find the owning site. */
+  /** Storage folder for an agreement: loan-agreements/<id>, so media access can find the owning site. */
   folder(agreementId: string) {
-    return agreementId;
+    return `${LOAN_MEDIA_ROOT}/${agreementId}`;
   }
 
   private async save(parsed: { buffer: Buffer; mimeType: string; ext: string }, folder: string, name: string) {
