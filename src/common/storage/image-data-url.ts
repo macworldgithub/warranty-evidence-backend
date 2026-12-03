@@ -19,21 +19,33 @@ function sniff(buffer: Buffer): ParsedImage['mimeType'] | null {
   return null;
 }
 
+const MARKER = ';base64,';
+
 /**
- * Decode a `data:image/...;base64,` value. Returns null when the value is not a
- * real JPEG, PNG or WebP (the bytes are checked, not the declared type), and
- * throws when a real image is larger than the size cap.
+ * Cheap check of a `data:image/...;base64,` value: looks only at the first few
+ * bytes (never decodes or scans the whole string) so it stays fast on multi-MB
+ * photos. Returns null unless the bytes are a real JPEG, PNG or WebP, and throws
+ * when the image would exceed the size cap.
  */
-export function parseImageDataUrl(value: string): ParsedImage | null {
-  const match = /^data:image\/[a-z0-9.+-]+;base64,([A-Za-z0-9+/=\s]+)$/i.exec(value);
-  if (!match) return null;
-  const encoded = match[1].replace(/\s+/g, '');
-  // Reject oversized input before decoding it into memory.
-  if (Math.floor(encoded.length * 0.75) > MAX_INLINE_IMAGE_BYTES) {
+export function inspectImageDataUrl(value: string): (Omit<ParsedImage, 'buffer'> & { payloadStart: number; approxBytes: number }) | null {
+  if (!isInlineImage(value)) return null;
+  const marker = value.indexOf(MARKER, 5);
+  if (marker < 0 || marker > 60) return null;
+  const payloadStart = marker + MARKER.length;
+  const approxBytes = Math.floor((value.length - payloadStart) * 0.75);
+  if (approxBytes > MAX_INLINE_IMAGE_BYTES) {
     throw new BadRequestException(`Images must be ${MAX_INLINE_IMAGE_BYTES / 1024 / 1024} MB or smaller.`);
   }
-  const buffer = Buffer.from(encoded, 'base64');
-  const mimeType = sniff(buffer);
+  const head = Buffer.from(value.slice(payloadStart, payloadStart + 64).replace(/\s+/g, ''), 'base64');
+  const mimeType = sniff(head);
   if (!mimeType) return null;
-  return { buffer, mimeType, ext: mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/png' ? 'png' : 'webp' };
+  return { mimeType, ext: mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/png' ? 'png' : 'webp', payloadStart, approxBytes };
+}
+
+/** Decode a `data:image/...;base64,` value into bytes. Null for anything that is not a real JPEG, PNG or WebP. */
+export function parseImageDataUrl(value: string): ParsedImage | null {
+  const info = inspectImageDataUrl(value);
+  if (!info) return null;
+  const buffer = Buffer.from(value.slice(info.payloadStart).replace(/\s+/g, ''), 'base64');
+  return { buffer, mimeType: info.mimeType, ext: info.ext };
 }

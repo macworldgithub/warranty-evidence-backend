@@ -13,7 +13,7 @@ import * as path from 'path';
 import mongoose from 'mongoose';
 import { StorageService } from '../src/common/storage/storage.service';
 import { LoanMedia } from '../src/modules/loan-agreements/loan-media';
-import { isInlineImage, parseImageDataUrl } from '../src/common/storage/image-data-url';
+import { isInlineImage, inspectImageDataUrl } from '../src/common/storage/image-data-url';
 
 const apply = process.argv.includes('--apply');
 const confirmLocal = process.argv.includes('--confirm-local');
@@ -39,9 +39,14 @@ function fields(doc: any): Array<[string, string, boolean]> {
     throw new Error('Storage is the local disk. Run this on the server that serves /uploads, then add --confirm-local.');
   }
 
+  const t0 = Date.now();
+  const log = (msg: string) => console.log(`[${((Date.now() - t0) / 1000).toFixed(1)}s] ${msg}`);
+  log('Connecting to the database...');
   await mongoose.connect(uri);
+  log('Connected. Reading loan_agreements...');
   const col = mongoose.connection.db!.collection('loan_agreements');
   const docs = await col.find({}).toArray();
+  log(`Read ${docs.length} agreements.`);
   const sizeBefore = docs.reduce((n, d) => n + Buffer.byteLength(JSON.stringify(d)), 0);
 
   if (apply) {
@@ -53,12 +58,13 @@ function fields(doc: any): Array<[string, string, boolean]> {
 
   let images = 0, bytes = 0, touched = 0;
   const skipped: string[] = [];
+  let n = 0;
   for (const doc of docs) {
+    if (++n % 10 === 0) log(`Checked ${n}/${docs.length}`);
     const set: Record<string, string> = {};
     for (const [p, stem, isSig] of fields(doc)) {
       const value = p.split('.').reduce((o: any, k) => o?.[k], doc) as string;
-      const parsed = parseImageDataUrl(value);
-      if (!parsed) { skipped.push(`${doc.id} ${p} (${value.length} chars, not a real image)`); continue; }
+      if (!inspectImageDataUrl(value)) { skipped.push(`${doc.id} ${p} (${value.length} chars, not a real image)`); continue; }
       images++; bytes += value.length;
       if (apply) set[p] = (isSig ? await media.signature(value, media.folder(doc.id), stem) : await media.photo(value, media.folder(doc.id), stem, p)) as string;
     }
