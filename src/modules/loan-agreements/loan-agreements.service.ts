@@ -9,6 +9,8 @@ import { CreateLoanAgreementDto } from './dto/create-loan-agreement.dto';
 import { SignLoanAgreementDto } from './dto/sign-loan-agreement.dto';
 import { ReturnLoanAgreementDto } from './dto/return-loan-agreement.dto';
 import { LoanAgreementPdfService } from './loan-agreement-pdf.service';
+import { StorageService } from '../../common/storage/storage.service';
+import { LoanMedia } from './loan-media';
 
 @Injectable()
 export class LoanAgreementsService implements OnModuleInit {
@@ -19,7 +21,12 @@ export class LoanAgreementsService implements OnModuleInit {
     private readonly loanAgreementModel: Model<LoanAgreementDocument>,
     private readonly pdfService: LoanAgreementPdfService,
     private readonly reservations: LoanReservationsService,
-  ) {}
+    storage: StorageService,
+  ) {
+    this.media = new LoanMedia(storage);
+  }
+
+  private readonly media: LoanMedia;
 
   async onModuleInit() {
     // Mock loan agreements auto-seeding disabled to prevent injecting demo data
@@ -304,7 +311,7 @@ export class LoanAgreementsService implements OnModuleInit {
 
   // ── GENERATE PDF BUFFER ──────────────────────────────────────────────────
   async generatePdfForAgreement(agreement: any) {
-    return this.pdfService.generateLoanAgreementPdf(agreement);
+    return this.pdfService.generateLoanAgreementPdf(await this.media.withInlineSignatures(agreement));
   }
 
   // ── ISSUE NEW LOAN AGREEMENT ─────────────────────────────────────────────
@@ -318,6 +325,10 @@ export class LoanAgreementsService implements OnModuleInit {
 
     const id = `lagr_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
 
+    const folder = this.media.folder(id);
+    const customer = { ...dto.customer, licencePhotoUrl: await this.media.photo(dto.customer?.licencePhotoUrl, folder, 'licence', 'The licence photo') };
+    const outboundPhotos = await this.media.photos(dto.outbound?.photos, folder, 'out');
+
     const newAgreement = new this.loanAgreementModel({
       id,
       agreementNumber,
@@ -326,7 +337,7 @@ export class LoanAgreementsService implements OnModuleInit {
       roNumber: dto.roNumber,
       purpose: dto.purpose || 'SERVICE_LOANER',
       status: 'DRAFT',
-      customer: dto.customer,
+      customer,
       vehicle: dto.vehicle,
       loanStartDateTime: dto.loanStartDateTime || new Date().toISOString(),
       dueBackDateTime: dto.dueBackDateTime,
@@ -338,6 +349,7 @@ export class LoanAgreementsService implements OnModuleInit {
       depositPaymentMethod: dto.depositPaymentMethod || 'NONE',
       outbound: {
         ...dto.outbound,
+        photos: outboundPhotos,
         issuedAt: new Date().toISOString(),
         issuedByStaffId: staffUser?.id || dto.outbound.issuedByStaffId || 'usr_staff_1',
         issuedByStaffName: staffUser?.name || dto.outbound.issuedByStaffName || 'Dealership Staff',
@@ -369,14 +381,15 @@ export class LoanAgreementsService implements OnModuleInit {
       throw new NotFoundException(`Loan agreement ${id} not found.`);
     }
 
+    const folder = this.media.folder(id);
     agreement.signatures = {
-      borrowerSignatureDataUrl: dto.borrowerSignatureDataUrl,
+      borrowerSignatureDataUrl: await this.media.signature(dto.borrowerSignatureDataUrl, folder, 'borrower-signature') as string,
       borrowerSignedAt: new Date().toISOString(),
       readAndAgreed: dto.readAndAgreed,
       electronicConsent: dto.electronicConsent,
       privacyNoticeAcknowledged: dto.privacyNoticeAcknowledged,
       marketingConsent: dto.marketingConsent || false,
-      staffSignatureDataUrl: dto.staffSignatureDataUrl,
+      staffSignatureDataUrl: await this.media.signature(dto.staffSignatureDataUrl, folder, 'staff-signature'),
       staffSignedAt: new Date().toISOString(),
       ipAddress: dto.ipAddress || '127.0.0.1',
       deviceUserAgent: dto.deviceUserAgent || 'Mobile Tablet App',
@@ -385,7 +398,7 @@ export class LoanAgreementsService implements OnModuleInit {
 
     // Generate Official PDF
     try {
-      const { buffer, sha256 } = await this.pdfService.generateLoanAgreementPdf(agreement.toObject());
+      const { buffer, sha256 } = await this.pdfService.generateLoanAgreementPdf(await this.media.withInlineSignatures(agreement.toObject()));
       const uploadDir = path.resolve(__dirname, '..', '..', '..', 'uploads', 'agreements');
       if (!fs.existsSync(uploadDir)) {
         fs.mkdirSync(uploadDir, { recursive: true });
@@ -461,7 +474,7 @@ export class LoanAgreementsService implements OnModuleInit {
       depositRefundAmount,
       netAmountDue,
       returnDamageNotes: dto.returnDamageNotes || 'Return check complete.',
-      photos: dto.photos || {},
+      photos: await this.media.photos(dto.photos, this.media.folder(id), 'in') || {},
       returnedAt: new Date().toISOString(),
       receivedByStaffId: staffUser?.id || dto.receivedByStaffId || 'usr_staff_1',
       receivedByStaffName: staffUser?.name || dto.receivedByStaffName || 'Dealership Staff',
@@ -497,9 +510,13 @@ export class LoanAgreementsService implements OnModuleInit {
     }
 
     if (dto.customer) {
+      const licencePhotoUrl = dto.customer.licencePhotoUrl !== undefined
+        ? await this.media.photo(dto.customer.licencePhotoUrl, this.media.folder(id), 'licence', 'The licence photo')
+        : undefined;
       agreement.customer = {
         ...(agreement.customer as any),
         ...dto.customer,
+        ...(dto.customer.licencePhotoUrl !== undefined ? { licencePhotoUrl } : {}),
       };
     }
 
@@ -527,6 +544,7 @@ export class LoanAgreementsService implements OnModuleInit {
       agreement.outbound = {
         ...(agreement.outbound as any),
         ...dto.outbound,
+        ...(dto.outbound.photos ? { photos: await this.media.photos(dto.outbound.photos, this.media.folder(id), 'out') } : {}),
         issuedByStaffId: agreement.outbound.issuedByStaffId,
         issuedByStaffName: agreement.outbound.issuedByStaffName,
       };

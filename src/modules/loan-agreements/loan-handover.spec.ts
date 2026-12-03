@@ -11,9 +11,13 @@ jest.mock('@nestjs/mongoose', () => ({
 }));
 jest.mock('../auth/auth.service', () => ({ AuthService: class {} }));
 jest.mock('./loan-agreement-pdf.service', () => ({ LoanAgreementPdfService: class {} }));
+jest.mock('../../common/storage/storage.service', () => ({ StorageService: class {} }));
 
 import { LoanAgreementsController } from './loan-agreements.controller';
 import { LoanAgreementsService } from './loan-agreements.service';
+
+const jpeg = (tag: string) => `data:image/jpeg;base64,${Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(tag)]).toString('base64')}`;
+const storage = { uploadFile: jest.fn(async (_buffer: Buffer, _mime: string, name: string, folder: string) => ({ url: `/uploads/${folder}/${name}` })) };
 
 const dto = {
   siteId: 'clerk-site', siteName: 'Assigned Rooftop', purpose: 'SERVICE_LOANER',
@@ -22,9 +26,7 @@ const dto = {
   vehicle: { rego: 'ABC123', vin: '1HGCM82633A004352', make: 'Honda', model: 'Accord', year: 2003 },
   dueBackDateTime: '2030-05-01T17:00:00Z', securityDepositHeld: 0, depositPaymentMethod: 'NONE',
   outbound: { odometerOut: 0, fuelLevelOutPercent: 0, photos: {
-    front: 'data:image/jpeg;base64,front', rear: 'data:image/jpeg;base64,rear',
-    driverSide: 'data:image/jpeg;base64,driver', passengerSide: 'data:image/jpeg;base64,passenger',
-    odometerDash: 'data:image/jpeg;base64,odometer',
+    front: jpeg('front'), rear: jpeg('rear'), driverSide: jpeg('driver'), passengerSide: jpeg('passenger'), odometerDash: jpeg('odometer'),
   } },
 };
 
@@ -83,20 +85,32 @@ describe('Warranty Clerk loan handover', () => {
     await expect(controller.signAgreement('draft', signature, 'Bearer clerk-session')).rejects.toThrow('outside your assigned sites');
   });
 
-  it('saves real condition photos, zero fuel and zero deposit with authenticated staff details', async () => {
+  it('saves condition photos as files and stores only their URLs, with zero fuel and deposit', async () => {
     const model: any = jest.fn().mockImplementation(data => ({ save: async () => ({ toObject: () => data }) }));
     model.countDocuments = async () => 0;
-    const service = new LoanAgreementsService(model, {} as never, {} as never);
-    const agreement = await service.issueAgreement(dto, { id: 'clerk', name: 'Warranty Clerk' });
+    const service = new LoanAgreementsService(model, {} as never, {} as never, storage as never);
+    const agreement: any = await service.issueAgreement(dto, { id: 'clerk', name: 'Warranty Clerk' });
     expect(agreement).toMatchObject({ status: 'DRAFT', securityDepositHeld: 0, depositPaymentMethod: 'NONE',
-      outbound: { odometerOut: 0, fuelLevelOutPercent: 0, photos: dto.outbound.photos, issuedByStaffId: 'clerk', issuedByStaffName: 'Warranty Clerk' } });
+      outbound: { odometerOut: 0, fuelLevelOutPercent: 0, issuedByStaffId: 'clerk', issuedByStaffName: 'Warranty Clerk' } });
+    const urls = Object.values(agreement.outbound.photos) as string[];
+    expect(urls).toHaveLength(5);
+    for (const url of urls) expect(url).toMatch(new RegExp(`^/uploads/${agreement.id}/out-[A-Za-z]+-[0-9a-f]{8}\.jpg$`));
+    expect(JSON.stringify(agreement)).not.toContain('base64');
+  });
+
+  it('rejects an inline photo that is not a real image', async () => {
+    const model: any = jest.fn().mockImplementation(data => ({ save: async () => ({ toObject: () => data }) }));
+    model.countDocuments = async () => 0;
+    const service = new LoanAgreementsService(model, {} as never, {} as never, storage as never);
+    const bad = { ...dto, outbound: { ...dto.outbound, photos: { front: 'data:image/jpeg;base64,front' } } };
+    await expect(service.issueAgreement(bad)).rejects.toThrow('not a valid JPEG, PNG or WebP image');
   });
 
   it('preserves unsigned drafts in loan lists and excludes them from vehicles out and overdue KPIs', async () => {
     const draft = { id: 'draft', siteId: 'clerk-site', status: 'DRAFT', dueBackDateTime: '2020-01-01' };
     const query = { lean: async () => [draft], sort: () => ({ lean: async () => [draft] }) };
     const model: any = { find: () => query };
-    const service = new LoanAgreementsService(model, {} as never, {} as never);
+    const service = new LoanAgreementsService(model, {} as never, {} as never, storage as never);
     expect(await service.findAll('clerk-site')).toEqual([draft]);
     expect(await service.getKpis('clerk-site')).toMatchObject({ outNow: 0, overdue: 0, dueSoon: 0 });
   });

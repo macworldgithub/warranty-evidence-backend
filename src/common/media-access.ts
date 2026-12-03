@@ -51,6 +51,9 @@ export async function assertMediaAccess(db: Connection, user: MediaUser, url: st
   }
   const warrantyCase = await db.collection('warranty_cases').findOne({ id: folder });
   if (warrantyCase) { assertSiteAccess(user, warrantyCase.siteId); return; }
+  // Loan photos and signatures are stored in a folder named after the agreement.
+  const loan = await db.collection('loan_agreements').findOne({ id: folder }, { projection: { siteId: 1 } });
+  if (loan) { assertSiteAccess(user, loan.siteId); return; }
   const uploaded = await db.collection('inspection_media_access').findOne({ folder });
   if (uploaded) { assertSiteAccess(user, uploaded.siteId); return; }
   // Existing inspection uploads predate the folder ownership registry.

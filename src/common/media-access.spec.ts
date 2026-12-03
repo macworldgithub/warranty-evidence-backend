@@ -10,6 +10,7 @@ describe('attachment site authorization', () => {
     warranty_cases: [{ id: 'case-a', siteId: 'site-a' }, { id: 'case-b', siteId: 'site-b' }],
     inspection_media_access: [{ folder: 'inspection_a', siteId: 'site-a' }, { folder: 'inspection_b', siteId: 'site-b' }],
     vehicle_inspections: [],
+    loan_agreements: [{ id: 'lagr_a', siteId: 'site-a' }, { id: 'lagr_b', siteId: 'site-b' }],
     warranty_bulletins: [{ id: 'published', status: 'PUBLISHED' }],
   };
   const db: any = { collection: (name: string) => ({ find: () => ({ toArray: async () => records[name] }), findOne: async (query: any) => records[name].find(row => Object.entries(query).every(([key, value]) => row[key] === value)) }) };
@@ -20,10 +21,10 @@ describe('attachment site authorization', () => {
     throw new UnauthorizedException();
   } }, { assertMediaReferences: async (profile, urls) => { for (const url of urls) await assertMediaAccess(db, profile, url); } }), (_req, res) => { res.send('private bytes'); });
 
-  it.each(['/uploads/case-a/photo.jpg', '/uploads/thumbs/case-a/photo.jpg', '/uploads/inspection_a/photo.jpg', '/uploads/warranty-bulletins/published.pdf'])('permits assigned site media: %s', async url => {
+  it.each(['/uploads/case-a/photo.jpg', '/uploads/thumbs/case-a/photo.jpg', '/uploads/inspection_a/photo.jpg', '/uploads/lagr_a/out-front-1234abcd.jpg', '/uploads/thumbs/lagr_a/out-front-1234abcd.jpg', '/uploads/warranty-bulletins/published.pdf'])('permits assigned site media: %s', async url => {
     await request(app).get(url).set('Authorization', 'Bearer staff').expect(200).expect('Cache-Control', 'private, no-store');
   });
-  it.each(['/uploads/case-b/photo.jpg', '/uploads/thumbs/case-b/photo.jpg', '/uploads/inspection_b/photo.jpg', '/uploads/unknown/photo.jpg', '/uploads/warranty-bulletins/draft.pdf'])('denies foreign and unowned media: %s', async url => {
+  it.each(['/uploads/case-b/photo.jpg', '/uploads/thumbs/case-b/photo.jpg', '/uploads/inspection_b/photo.jpg', '/uploads/lagr_b/out-front-1234abcd.jpg', '/uploads/thumbs/lagr_b/out-front-1234abcd.jpg', '/uploads/unknown/photo.jpg', '/uploads/warranty-bulletins/draft.pdf'])('denies foreign and unowned media: %s', async url => {
     await request(app).get(url + '?siteId=site-a').set('Authorization', 'Bearer staff').set('x-user-role', 'ADMIN').expect(403);
   });
   it('supports authenticated image/video links, checks their live permissions, and rejects anonymous links', async () => {

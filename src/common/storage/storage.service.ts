@@ -121,6 +121,34 @@ export class StorageService {
     return getSignedUrl(this.s3Client, cmd, { expiresIn: expiresInSeconds });
   }
 
+  /** Where new files are written, for operator scripts and logs. */
+  describeTarget(): string {
+    return this.useS3 ? `S3 bucket ${this.bucket} (${this.region})` : `local disk ${path.resolve(this.localUploadPath)}`;
+  }
+
+  /** Read a stored file back into memory (local disk or managed S3). Returns null when it is missing. */
+  async readFile(storedUrl: string): Promise<Buffer | null> {
+    try {
+      if (storedUrl.startsWith('/uploads/')) {
+        const filePath = this.localPathFromUrl(storedUrl);
+        const root = path.resolve(this.localUploadPath);
+        if (!filePath || !path.resolve(filePath).startsWith(root + path.sep)) return null;
+        return fs.existsSync(filePath) ? fs.readFileSync(filePath) : null;
+      }
+      if (this.useS3 && this.s3Client && this.isManagedS3Url(storedUrl)) {
+        const key = this.s3KeyFromUrl(storedUrl);
+        if (!key) return null;
+        const res = await this.s3Client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+        const chunks: Buffer[] = [];
+        for await (const chunk of res.Body as AsyncIterable<Uint8Array>) chunks.push(Buffer.from(chunk));
+        return Buffer.concat(chunks);
+      }
+    } catch (err: any) {
+      this.logger.warn(`Could not read ${storedUrl}: ${err?.message}`);
+    }
+    return null;
+  }
+
   // ─── S3 helpers ────────────────────────────────────────────────────────────
   isManagedS3Url(storedUrl: string): boolean {
     try {
