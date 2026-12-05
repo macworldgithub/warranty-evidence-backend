@@ -222,7 +222,30 @@ export class WarrantyCasesController {
     if (!ruleKey) throw new BadRequestException('ruleKey is required.');
 
     const aiAnalysis = aiAnalysisId ? await this.evidenceAi.snapshot(aiAnalysisId, currentUser.id, ruleKey, file.buffer) : undefined;
-    return this.casesService.uploadEvidence(id, file, ruleKey, evidenceName ?? ruleKey, ocrExtractedText, aiAnalysis, evidenceId, { id: currentUser.id, role: currentUser.role });
+    const saved = await this.casesService.uploadEvidence(id, file, ruleKey, evidenceName ?? ruleKey, ocrExtractedText, aiAnalysis, evidenceId, { id: currentUser.id, role: currentUser.role });
+    this.checkRelevanceInBackground(id, saved, file, ruleKey, aiAnalysis);
+    return saved;
+  }
+
+  /**
+   * Every uploaded photo gets a relevance verdict, even when the app did not check it (offline,
+   * an old app version, a screen without the check). It runs after the upload has been saved and
+   * answered, so it never slows or blocks an upload, and any failure is ignored. A photo the app
+   * already checked reuses that verdict instead of paying for another model call.
+   */
+  private checkRelevanceInBackground(caseId: string, saved: WarrantyCase, file: Express.Multer.File, ruleKey: string, aiAnalysis?: Record<string, any>) {
+    if (!file.mimetype?.startsWith('image/')) return;
+    const item = [...(saved?.evidenceItems || [])].filter(e => e.ruleKey === ruleKey)
+      .sort((a, b) => String(b.uploadedAt || '').localeCompare(String(a.uploadedAt || '')))[0];
+    if (!item?.id) return;
+    if (aiAnalysis?.relevance) {
+      void this.casesService.setEvidenceRelevance(caseId, item.id, aiAnalysis.relevance).catch(() => undefined);
+      return;
+    }
+    if (!process.env.OPENAI_API_KEY) return;
+    void this.evidenceAi.assess(file.buffer, ruleKey)
+      .then(({ relevance }) => this.casesService.setEvidenceRelevance(caseId, item.id, { ...relevance, checkedAt: new Date().toISOString() }))
+      .catch(() => undefined);
   }
 
   @Post(':id/voice-notes')

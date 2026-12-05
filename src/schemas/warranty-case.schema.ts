@@ -32,6 +32,10 @@ export class EvidenceItemSubdocument {
   @Prop({ type: Object })
   aiAnalysis?: Record<string, any>;
 
+  /** Photo relevance verdict from the server-side check at upload (category, flagged, reason). */
+  @Prop({ type: Object })
+  relevance?: Record<string, any>;
+
   @Prop()
   thumbnailUrl?: string;
 

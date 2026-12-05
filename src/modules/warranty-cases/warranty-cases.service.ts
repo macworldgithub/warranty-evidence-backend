@@ -1261,6 +1261,11 @@ export class WarrantyCasesService implements OnModuleInit {
     return (await warrantyCase.save()).toObject();
   }
 
+  /** Saves the server-side relevance verdict on one evidence item, without touching anything else on the case. */
+  async setEvidenceRelevance(caseId: string, evidenceId: string, relevance: Record<string, any>): Promise<void> {
+    await this.caseModel.updateOne({ id: caseId, 'evidenceItems.id': evidenceId }, { $set: { 'evidenceItems.$.relevance': relevance } });
+  }
+
   async uploadEvidence(
     caseId: string,
     file: Express.Multer.File,
