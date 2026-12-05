@@ -1,0 +1,63 @@
+/**
+ * What a photo must show for each evidence rule, and how the AI's verdict is
+ * turned into a flag. Photos of items that do not look like a whole car (VIN
+ * plate, odometer, scan report, part label) are judged against what was asked,
+ * never against "is this a car".
+ */
+export const RELEVANCE_CATEGORIES = ['matches', 'wrong_view', 'not_vehicle_related', 'unreadable', 'cannot_tell'] as const;
+export type RelevanceCategory = (typeof RELEVANCE_CATEGORIES)[number];
+
+export interface Relevance {
+  category: RelevanceCategory;
+  matches: boolean;
+  /** True only when the photo clearly is not what was asked for or is unrelated to the vehicle. */
+  flagged: boolean;
+  reason: string;
+}
+
+const EXPECTATIONS: Record<string, string> = {
+  front_vehicle_photo: 'the whole front of the vehicle, ideally including the number plate',
+  rear_vehicle_photo: 'the whole rear of the vehicle, ideally including the number plate',
+  passenger_side_photo: 'the whole left side of the vehicle',
+  driver_side_photo: 'the whole right side of the vehicle',
+  engine_bay_photo: 'an open engine bay or the front electronics compartment',
+  vin_photo: 'a VIN plate or stamped VIN with its characters',
+  odometer_photo: 'the dashboard odometer reading and instrument cluster',
+  odometer_out_photo: 'the dashboard odometer reading and instrument cluster',
+  modifications_photo: 'a modification fitted to the vehicle',
+  back_seat_photo: 'the back seat interior',
+  front_seat_photo: 'the front seats and cabin',
+  fault_closeup: 'a close-up of the fault, damage or failed part on the vehicle or a removed part',
+  fault_location: 'where on the vehicle the fault is located',
+  failure_images: 'the failure, damage or failed part',
+  after_repair_photo: 'the repaired area or fitted replacement part',
+  old_part_serial: 'a part label, serial number or barcode on the removed part',
+  new_part_serial: 'a part label, serial number or barcode on the new part',
+  part_barcode: 'a part label, serial number or barcode',
+  causal_part_number: 'a part label or part number',
+  diagnostic_evidence: 'a diagnostic scan tool screen or printed diagnostic report',
+  tier2_hv_pack_label: 'the high-voltage battery pack label',
+  tier2_hv_isolation: 'an insulation or isolation test reading or tool',
+};
+
+export function describeExpectation(ruleKey: string): string {
+  return EXPECTATIONS[ruleKey]
+    || `the evidence named by the rule key "${ruleKey}", as a vehicle repair photo (the vehicle, a part, a label, a dashboard or a diagnostic screen)`;
+}
+
+export const RELEVANCE_INSTRUCTIONS =
+  'Also judge relevance in the relevance field. Category "matches": the photo shows what was requested. '
+  + '"wrong_view": it is a vehicle or part but not the requested view. '
+  + '"not_vehicle_related": it clearly shows something unrelated to vehicles, parts, dealership service or a workshop, such as a person, pet, food, a room, a screenshot of a chat or a social post, a meme, or a blank or black image. '
+  + '"unreadable": too dark, blurred or cropped to judge. "cannot_tell": you are unsure. '
+  + 'Be lenient: use not_vehicle_related only when it is clearly unrelated, and use cannot_tell when in doubt. Give a one-sentence reason a technician can act on.';
+
+export function toRelevance(category: unknown, reason: unknown): Relevance {
+  const known = RELEVANCE_CATEGORIES.includes(category as RelevanceCategory) ? (category as RelevanceCategory) : 'cannot_tell';
+  return {
+    category: known,
+    matches: known === 'matches',
+    flagged: known === 'wrong_view' || known === 'not_vehicle_related',
+    reason: typeof reason === 'string' ? reason.slice(0, 300) : '',
+  };
+}
