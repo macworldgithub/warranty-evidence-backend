@@ -50,9 +50,11 @@ const IMAGE = /\.(jpe?g|png|webp)(\?|$)/i;
     const buffer = await storage.readFile(item.url);
     if (!buffer) { missing++; continue; }
     try {
+      const light = await ai.brightness(buffer);
       const { relevance } = await ai.assess(buffer, item.ruleKey);
       tally[relevance.category] = (tally[relevance.category] || 0) + 1;
-      const line = `${item.ro || item.caseId} | ${item.ruleKey} | ${relevance.category} | ${relevance.reason}`;
+      const stats = light ? ` | brightness ${Math.round(light.mean)}/255 spread ${Math.round(light.spread)}` : '';
+      const line = `${item.ro || item.caseId} | ${item.ruleKey} | ${relevance.category} | ${relevance.reason}${stats}`;
       if (relevance.flagged) flagged.push(line);
       console.log(`[${n + 1}/${sample.length}] ${relevance.flagged ? 'FLAG' : 'ok  '} ${line}`);
     } catch (err: any) { failed++; console.log(`[${n + 1}/${sample.length}] failed ${item.ruleKey}: ${err?.message}`); }

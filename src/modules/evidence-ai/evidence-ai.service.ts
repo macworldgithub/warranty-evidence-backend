@@ -3,7 +3,7 @@ import { InjectConnection } from '@nestjs/mongoose';
 import { Connection } from 'mongoose';
 import { createHash, randomUUID } from 'crypto';
 const sharp: typeof import('sharp').default = require('sharp');
-import { RELEVANCE_CATEGORIES, RELEVANCE_INSTRUCTIONS, Relevance, describeExpectation, toRelevance } from './evidence-relevance';
+import { RELEVANCE_CATEGORIES, RELEVANCE_INSTRUCTIONS, Relevance, blankRelevance, describeExpectation, isBlankImage, toRelevance } from './evidence-relevance';
 
 export interface AiValues { quality: string; view: string; findings: string; vin: string; odometer: string; notes: string }
 const fields = ['quality', 'view', 'findings', 'vin', 'odometer', 'notes'] as const;
@@ -30,8 +30,23 @@ export class EvidenceAiService {
     return { id: record.id, model, original, relevance, analyzedAt: record.analyzedAt };
   }
 
+  /** Mean brightness (0-255) and how much it varies, measured without the model. Null when it cannot be measured. */
+  async brightness(buffer: Buffer): Promise<{ mean: number; spread: number } | null> {
+    try {
+      const { channels } = await sharp(buffer, { limitInputPixels: 40000000 }).rotate().resize({ width: 256, height: 256, fit: 'inside' }).stats();
+      const color = channels.slice(0, 3);
+      if (!color.length) return null;
+      return { mean: color.reduce((n, c) => n + c.mean, 0) / color.length, spread: Math.max(...color.map(c => c.stdev)) };
+    } catch { return null; }
+  }
+
   /** Asks the vision model about a photo without saving anything. Used by analyze() and by the read-only trial tool. */
   async assess(buffer: Buffer, ruleKey: string): Promise<{ original: AiValues; relevance: Relevance }> {
+    // An all-black or all-white photo needs no model call: it is junk for any evidence rule.
+    const light = await this.brightness(buffer);
+    if (light && isBlankImage(light)) {
+      return { original: { quality: 'Blank image', view: 'Nothing visible', findings: '', vin: '', odometer: '', notes: '' }, relevance: blankRelevance(light.mean) };
+    }
     let image: Buffer;
     try {
       image = await sharp(buffer, { limitInputPixels: 40000000 }).rotate().resize({ width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer();

@@ -61,3 +61,23 @@ export function toRelevance(category: unknown, reason: unknown): Relevance {
     reason: typeof reason === 'string' ? reason.slice(0, 300) : '',
   };
 }
+
+/**
+ * A photo that is almost entirely one flat tone (all black from a covered camera, all white, blank)
+ * is junk whatever it was meant to show. Thresholds are deliberately strict so a dim but real
+ * workshop photo (engine bay, underbody) is never treated as blank.
+ */
+export const BLANK_DARK_MEAN = 10;
+export const BLANK_LIGHT_MEAN = 247;
+export const BLANK_MAX_SPREAD = 10;
+
+export function isBlankImage(stats: { mean: number; spread: number }): boolean {
+  return stats.spread <= BLANK_MAX_SPREAD && (stats.mean <= BLANK_DARK_MEAN || stats.mean >= BLANK_LIGHT_MEAN);
+}
+
+export function blankRelevance(mean: number): Relevance {
+  return {
+    category: 'not_vehicle_related', matches: false, flagged: true,
+    reason: mean >= BLANK_LIGHT_MEAN ? 'The photo is completely white or blank.' : 'The photo is completely black. The camera may have been covered.',
+  };
+}
