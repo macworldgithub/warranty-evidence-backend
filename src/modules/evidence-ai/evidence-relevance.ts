@@ -24,7 +24,7 @@ const EXPECTATIONS: Record<string, string> = {
   vin_photo: 'a VIN plate or stamped VIN with its characters',
   odometer_photo: 'the dashboard odometer reading and instrument cluster',
   odometer_out_photo: 'the dashboard odometer reading and instrument cluster',
-  modifications_photo: 'a modification fitted to the vehicle',
+  modifications_photo: 'a modification fitted to the vehicle, or the vehicle area where it is fitted (any normal photo of the vehicle or the fitted item is acceptable, because a modification can be anywhere)',
   back_seat_photo: 'the back seat interior',
   front_seat_photo: 'the front seats and cabin',
   fault_closeup: 'a close-up of the fault, damage or failed part on the vehicle or a removed part',
@@ -48,8 +48,8 @@ export function describeExpectation(ruleKey: string): string {
 export const RELEVANCE_INSTRUCTIONS =
   'Also judge relevance in the relevance field. Category "matches": the photo shows what was requested. '
   + '"wrong_view": it is a vehicle or part but not the requested view. '
-  + '"not_vehicle_related": it clearly shows something unrelated to vehicles, parts, dealership service or a workshop, such as a person, pet, food, a room, a screenshot of a chat or a social post, a meme, or a blank or black image. '
-  + '"unreadable": too dark, blurred or cropped to judge. "cannot_tell": you are unsure. '
+  + '"not_vehicle_related": it clearly shows something unrelated to vehicles, parts, dealership service or a workshop, such as a person, pet, food, a floor, a wall, a room, a screenshot of a chat or a social post, a meme, or an image that is completely black, white or blank with nothing visible in it. '
+  + '"unreadable": some real content is visible but it is too dark, blurred or cropped to judge (never use this for an image that is entirely black or blank). "cannot_tell": you are unsure. '
   + 'Be lenient: use not_vehicle_related only when it is clearly unrelated, and use cannot_tell when in doubt. Give a one-sentence reason a technician can act on.';
 
 export function toRelevance(category: unknown, reason: unknown): Relevance {

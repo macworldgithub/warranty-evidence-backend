@@ -43,6 +43,15 @@ describe('photo relevance', () => {
     expect(describeExpectation('some_new_brand_rule')).toMatch(/some_new_brand_rule/);
   });
 
+  it('counts a completely black image as unrelated and keeps unreadable for photos with real content', async () => {
+    const { RELEVANCE_INSTRUCTIONS } = await import('./evidence-relevance');
+    expect(RELEVANCE_INSTRUCTIONS).toMatch(/completely black, white or blank/);
+    expect(RELEVANCE_INSTRUCTIONS).toMatch(/never use this for an image that is entirely black or blank/);
+  });
+  it('accepts any normal vehicle photo for the optional modifications slot', () => {
+    expect(describeExpectation('modifications_photo')).toMatch(/any normal photo of the vehicle/);
+  });
+
   it('returns the verdict with the analysis and saves it on the record', async () => {
     const { ai, collection } = service();
     const fetchMock = jest.spyOn(global, 'fetch').mockResolvedValue(answer('not_vehicle_related', 'A person, not the car') as never);
