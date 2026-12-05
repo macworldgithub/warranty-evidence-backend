@@ -18,8 +18,8 @@ export interface Relevance {
 const EXPECTATIONS: Record<string, string> = {
   front_vehicle_photo: 'the whole front of the vehicle, ideally including the number plate',
   rear_vehicle_photo: 'the whole rear of the vehicle, ideally including the number plate',
-  passenger_side_photo: 'the whole left side of the vehicle',
-  driver_side_photo: 'the whole right side of the vehicle',
+  passenger_side_photo: 'a side view of the vehicle (either side is acceptable: do not judge left versus right)',
+  driver_side_photo: 'a side view of the vehicle (either side is acceptable: do not judge left versus right)',
   engine_bay_photo: 'an open engine bay or the front electronics compartment',
   vin_photo: 'a VIN plate or stamped VIN with its characters',
   odometer_photo: 'the dashboard odometer reading and instrument cluster',
@@ -27,9 +27,9 @@ const EXPECTATIONS: Record<string, string> = {
   modifications_photo: 'a modification fitted to the vehicle, or the vehicle area where it is fitted (any normal photo of the vehicle or the fitted item is acceptable, because a modification can be anywhere)',
   back_seat_photo: 'the back seat interior',
   front_seat_photo: 'the front seats and cabin',
-  fault_closeup: 'a close-up of the fault, damage or failed part on the vehicle or a removed part',
-  fault_location: 'where on the vehicle the fault is located',
-  failure_images: 'the failure, damage or failed part',
+  fault_closeup: 'the fault, damage or failed part, or the vehicle area or part it is on (a close or a wider view are both acceptable)',
+  fault_location: 'the vehicle area where the fault is located (any normal photo of that area or part is acceptable)',
+  failure_images: 'the failure, damage or failed part, or the area it is on (close or wide views are both acceptable)',
   after_repair_photo: 'the repaired area or fitted replacement part',
   old_part_serial: 'a part label, serial number or barcode on the removed part',
   new_part_serial: 'a part label, serial number or barcode on the new part',
@@ -47,7 +47,7 @@ export function describeExpectation(ruleKey: string): string {
 
 export const RELEVANCE_INSTRUCTIONS =
   'Also judge relevance in the relevance field. Category "matches": the photo shows what was requested. '
-  + '"wrong_view": it is a vehicle or part but not the requested view. '
+  + '"wrong_view": it is clearly a different part or view of the vehicle than requested, for example the rear instead of the front; never use it for a different distance, angle or left versus right. '
   + '"not_vehicle_related": it clearly shows something unrelated to vehicles, parts, dealership service or a workshop, such as a person, pet, food, a floor, a wall, a room, a screenshot of a chat or a social post, a meme, or an image that is completely black, white or blank with nothing visible in it. '
   + '"unreadable": some real content is visible but it is too dark, blurred or cropped to judge (never use this for an image that is entirely black or blank). "cannot_tell": you are unsure. '
   + 'Be lenient: use not_vehicle_related only when it is clearly unrelated, and use cannot_tell when in doubt. Give a one-sentence reason a technician can act on.';

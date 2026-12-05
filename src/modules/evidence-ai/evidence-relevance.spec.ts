@@ -48,6 +48,13 @@ describe('photo relevance', () => {
     expect(RELEVANCE_INSTRUCTIONS).toMatch(/completely black, white or blank/);
     expect(RELEVANCE_INSTRUCTIONS).toMatch(/never use this for an image that is entirely black or blank/);
   });
+  it('does not judge left versus right or how close a fault photo is, which the model cannot do reliably', async () => {
+    const { RELEVANCE_INSTRUCTIONS } = await import('./evidence-relevance');
+    expect(describeExpectation('passenger_side_photo')).toMatch(/either side is acceptable/);
+    expect(describeExpectation('driver_side_photo')).toMatch(/do not judge left versus right/);
+    expect(describeExpectation('fault_closeup')).toMatch(/close or a wider view/);
+    expect(RELEVANCE_INSTRUCTIONS).toMatch(/never use it for a different distance, angle or left versus right/);
+  });
   it('accepts any normal vehicle photo for the optional modifications slot', () => {
     expect(describeExpectation('modifications_photo')).toMatch(/any normal photo of the vehicle/);
   });
